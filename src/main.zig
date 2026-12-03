@@ -26,9 +26,15 @@ pub const task_response_t = union(enum) {
 };
 
 // Currently using a constant list for this!
-const task_specs: []const task_spec_t = &.{
+const task_specs = [_]task_spec_t{
     .{
         .id = "child",
+        .argv = &.{
+            kade.path(&.{ ".", "zig-out", "bin", "kade-child" }),
+        },
+    },
+    .{
+        .id = "child2",
         .argv = &.{
             kade.path(&.{ ".", "zig-out", "bin", "kade-child" }),
         },
@@ -56,13 +62,23 @@ pub fn main(init: std.process.Init) !void {
     var thread_cleanup_pool: Io.Group = .init;
     defer thread_cleanup_pool.cancel(io);
 
-    // We spawn our tasks like so.
-    var svt_child: supervised_task_t = .{
-        .spec = &task_specs[0],
-        .response_queue = &response_queue,
-        .thread_cleanup_pool = &thread_cleanup_pool,
+    // Set up our tasks.
+    var svt_list: [task_specs.len]supervised_task_t = undefined;
+    for (&svt_list, &task_specs) |*svt, *spec| {
+        svt.* = .{
+            .spec = spec,
+            .response_queue = &response_queue,
+            .thread_cleanup_pool = &thread_cleanup_pool,
+        };
+    }
+    errdefer for (&svt_list) |*svt| {
+        svt.shutdown(io);
     };
-    try svt_child.start(io);
+
+    // Spawn our tasks.
+    for (&svt_list) |*svt| {
+        try svt.start(io);
+    }
 
     // This is our main thread's event loop!
     main_loop: while (true) {
@@ -99,6 +115,7 @@ pub fn main(init: std.process.Init) !void {
                     },
                 }
 
+                // If we got here, restart the task.
                 try d.svt.start(io);
             },
             .stdout_dead => |d| {
@@ -188,7 +205,33 @@ pub const supervised_task_t = struct {
             svt.child_process_lock.lock(io) catch break :lock_cancelled;
             defer svt.child_process_lock.unlock(io);
             if (svt.child_process) |*child_process| {
-                child_process.stdin.close();
+                if (child_process.stdin) |*stdin| {
+                    defer child_process.stdin = null;
+                    stdin.close(io);
+                }
+                if (child_process.stdout) |*stdout| {
+                    defer child_process.stdout = null;
+                    stdout.close(io);
+                }
+            }
+        }
+    }
+
+    pub fn shutdown(svt: *supervised_task_t, io: Io) void {
+        lock_cancelled: {
+            svt.child_process_lock.lock(io) catch break :lock_cancelled;
+            if (svt.child_process) |*child_process| {
+                if (child_process.stdin) |*stdin| {
+                    defer child_process.stdin = null;
+                    stdin.close(io);
+                }
+                if (child_process.stdout) |*stdout| {
+                    defer child_process.stdout = null;
+                    stdout.close(io);
+                }
+                _ = child_process.wait(io) catch |e| {
+                    log.err("error during task wait: {}", .{e});
+                };
             }
         }
     }
@@ -295,8 +338,9 @@ pub const supervised_task_t = struct {
         // Wait on child process
         exit_status = .unknown_shutdown_failure;
         exit_status = status: {
-            break :status decode_term(svt.child_process.?.wait(io) catch |e| {
-                log.err("error during task wait: {}", .{e});
+            break :status decode_term(svt.child_process.?.wait(io) catch {
+                // Might have been snagged earlier
+                //log.err("error during task wait: {}", .{e});
                 break :status .unknown_shutdown_failure;
             });
         };
