@@ -33,13 +33,12 @@ const task_specs = [_]task_spec_t{
             kade.path(&.{ ".", "zig-out", "bin", "kade-child" }),
         },
     },
-    .{
-        .id = "child2",
-        .argv = &.{
-            kade.path(&.{ ".", "zig-out", "bin", "kade-child" }),
-        },
-    },
+    .{ .id = "child2", .argv = &.{kade.path(&.{ ".", "zig-out", "bin", "kade-child" })} },
 };
+
+// Just in case a child thread somehow escapes, we define this globally.
+var response_queue_backing: [4]task_response_t = undefined;
+var response_queue: Io.Queue(task_response_t) = undefined;
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
@@ -48,19 +47,8 @@ pub fn main(init: std.process.Init) !void {
     defer log.info("KADE stopped.", .{});
 
     // The main thread waits for messages being sent to this queue.
-    var response_queue_backing: [4]task_response_t = undefined;
-    var response_queue = Io.Queue(task_response_t).init(&response_queue_backing);
+    response_queue = .init(&response_queue_backing);
     defer response_queue.close(io);
-
-    // We have a pool for cleaning up all of our tasks at once.
-    // WARNING: Do not use .async on this pool, only use .concurrent!
-    // It will probably be fine in the sense that the program will break before it can cause problems,
-    // but it is technically wrong!
-    // "asynchronous tasks are not guaranteed to run until Group.await or Group.cancel is called, so adding async tasks to a group without ever awaiting it may leak resources"
-    //
-    // Tasks which use this thread pool MUST NOT throw any errors.
-    var thread_cleanup_pool: Io.Group = .init;
-    defer thread_cleanup_pool.cancel(io);
 
     // Set up our tasks.
     var svt_list: [task_specs.len]supervised_task_t = undefined;
@@ -68,11 +56,10 @@ pub fn main(init: std.process.Init) !void {
         svt.* = .{
             .spec = spec,
             .response_queue = &response_queue,
-            .thread_cleanup_pool = &thread_cleanup_pool,
         };
     }
-    errdefer for (&svt_list) |*svt| {
-        svt.shutdown(io);
+    defer for (&svt_list) |*svt| {
+        svt.stop(io);
     };
 
     // Spawn our tasks.
@@ -85,6 +72,7 @@ pub fn main(init: std.process.Init) !void {
         switch (try response_queue.getOne(io)) {
             .task_dead => |d| {
                 log.info("[{s}] thread exit status {}", .{ d.svt.spec.id, d.status });
+                d.svt.stop(io);
 
                 // Handle based on exit status!
                 switch (d.status) {
@@ -184,56 +172,43 @@ pub const supervised_task_t = struct {
     // Arguments
     spec: *const task_spec_t,
     response_queue: *Io.Queue(task_response_t),
-    thread_cleanup_pool: *Io.Group,
 
     // Runtime stuff
     state: state_t = .init,
-    child_process_lock: Io.Mutex = .init,
-    child_process: ?std.process.Child = null,
+    child_stdin: ?Io.File = null,
+    child_stdout: ?Io.File = null,
     got_ready: bool = false,
+    thread_spawn_wait: ?Io.Future(void) = null,
 
     pub fn start(svt: *supervised_task_t, io: Io) !void {
-        try svt.thread_cleanup_pool.concurrent(
-            io,
+        // Clean up before starting
+        svt.stop(io);
+        errdefer svt.stop(io);
+        svt.thread_spawn_wait = try io.concurrent(
             supervised_task_t.task_spawn_wait,
             .{ svt, io },
         );
     }
 
     pub fn stop(svt: *supervised_task_t, io: Io) void {
-        lock_cancelled: {
-            svt.child_process_lock.lock(io) catch break :lock_cancelled;
-            defer svt.child_process_lock.unlock(io);
-            if (svt.child_process) |*child_process| {
-                if (child_process.stdin) |*stdin| {
-                    defer child_process.stdin = null;
-                    stdin.close(io);
-                }
-                if (child_process.stdout) |*stdout| {
-                    defer child_process.stdout = null;
-                    stdout.close(io);
-                }
-            }
+        if (svt.child_stdin) |*f| {
+            defer svt.child_stdin = null;
+            f.close(io);
         }
-    }
+        if (svt.thread_spawn_wait) |*thread| {
+            defer svt.thread_spawn_wait = null;
+            thread.await(io);
+        }
+        if (svt.child_stdout) |*f| {
+            defer svt.child_stdout = null;
+            f.close(io);
+        }
 
-    pub fn shutdown(svt: *supervised_task_t, io: Io) void {
-        lock_cancelled: {
-            svt.child_process_lock.lock(io) catch break :lock_cancelled;
-            if (svt.child_process) |*child_process| {
-                if (child_process.stdin) |*stdin| {
-                    defer child_process.stdin = null;
-                    stdin.close(io);
-                }
-                if (child_process.stdout) |*stdout| {
-                    defer child_process.stdout = null;
-                    stdout.close(io);
-                }
-                _ = child_process.wait(io) catch |e| {
-                    log.err("error during task wait: {}", .{e});
-                };
-            }
-        }
+        // Clean this up to the bare minimum
+        svt.* = .{
+            .spec = svt.spec,
+            .response_queue = svt.response_queue,
+        };
     }
 
     fn task_stdout_read(svt: *supervised_task_t, io: Io, stdout: Io.File) void {
@@ -292,59 +267,46 @@ pub const supervised_task_t = struct {
 
         exit_status = .startup_failed;
 
-        {
-            svt.got_ready = false;
-            svt.child_process_lock.lock(io) catch return;
-            defer svt.child_process_lock.unlock(io);
-            svt.child_process = std.process.spawn(io, .{
-                .argv = svt.spec.argv,
-                .stdin = .pipe,
-                .stdout = .pipe,
-            }) catch |e| {
-                log.err("error when spawning task: {}", .{e});
-                return;
-            };
-            svt.thread_cleanup_pool.concurrent(
-                io,
-                supervised_task_t.task_stdout_read,
-                .{ svt, io, svt.child_process.?.stdout.? },
-            ) catch |e| {
-                log.err("error when spawning stdout read thread: {}", .{e});
-                return;
-            };
-        }
-        defer (lock_cancelled: {
-            svt.child_process_lock.lock(io) catch break :lock_cancelled;
-            defer svt.child_process_lock.unlock(io);
-            if (svt.child_process) |*child_process| {
-                defer svt.child_process = null;
-                if (child_process.stdin) |*stdin| {
-                    defer child_process.stdin = null;
-                    stdin.close(io);
-                }
-                if (child_process.stdout) |*stdout| {
-                    defer child_process.stdout = null;
-                    stdout.close(io);
-                }
-                exit_status = status: {
-                    break :status decode_term(child_process.wait(io) catch |e| {
-                        log.err("error during task wait: {}", .{e});
-                        break :status .unknown_shutdown_failure;
-                    });
-                };
-            }
-        });
+        svt.got_ready = false;
+        var child = std.process.spawn(io, .{
+            .argv = svt.spec.argv,
+            .stdin = .pipe,
+            .stdout = .pipe,
+        }) catch |e| {
+            log.err("error when spawning task: {}", .{e});
+            return;
+        };
+        // Disown the handles so we can control them directly
+        const stdin = child.stdin.?;
+        const stdout = child.stdout.?;
+        svt.child_stdin = stdin;
+        svt.child_stdout = stdout;
+        child.stdin = null;
+        child.stdout = null;
 
-        // Wait on child process
-        exit_status = .unknown_shutdown_failure;
-        exit_status = status: {
-            break :status decode_term(svt.child_process.?.wait(io) catch {
+        // Reap output thread when done
+        var thread_stdout_read: ?Io.Future(void) = null;
+        defer if (thread_stdout_read) |*thread| {
+            defer thread_stdout_read = null;
+            thread.cancel(io);
+        };
+
+        // Reap when done
+        defer exit_status = status: {
+            break :status decode_term(child.wait(io) catch |e| {
                 // Might have been snagged earlier
-                //log.err("error during task wait: {}", .{e});
+                log.err("error during task wait: {}", .{e});
                 break :status .unknown_shutdown_failure;
             });
         };
-        svt.child_process = null;
+
+        thread_stdout_read = io.concurrent(
+            supervised_task_t.task_stdout_read,
+            .{ svt, io, stdout },
+        ) catch |e| {
+            log.err("error when spawning stdout read thread: {}", .{e});
+            return;
+        };
     }
 
     fn decode_term(term: std.process.Child.Term) exit_status_t {
