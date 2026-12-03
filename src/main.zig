@@ -16,8 +16,13 @@ pub const exit_status_t = enum(u8) {
     unknown_shutdown_failure,
 };
 pub const task_response_t = union(enum) {
-    task_dead: exit_status_t,
-    stdout_dead: void,
+    task_dead: struct {
+        svt: *supervised_task_t,
+        status: exit_status_t,
+    },
+    stdout_dead: struct {
+        svt: *supervised_task_t,
+    },
 };
 
 // Currently using a constant list for this!
@@ -62,12 +67,42 @@ pub fn main(init: std.process.Init) !void {
     // This is our main thread's event loop!
     main_loop: while (true) {
         switch (try response_queue.getOne(io)) {
-            .task_dead => |reason| {
-                log.info("thread exit reason {}", .{reason});
-                break :main_loop;
+            .task_dead => |d| {
+                log.info("[{s}] thread exit status {}", .{ d.svt.spec.id, d.status });
+
+                // Handle based on exit status!
+                switch (d.status) {
+                    .ok => {
+                        // If something shuts down safely, we can shut everything else down.
+                        break :main_loop;
+                    },
+                    .startup_failed => {
+                        // We have to wait until it's been updated.
+                        // TODO! For now we're sleeping for 3 seconds.
+                        try io.sleep(.fromMilliseconds(3000), .awake);
+                    },
+                    .failed_while_running => {
+                        // Sleep for half a second and then reload.
+                        try io.sleep(.fromMilliseconds(500), .awake);
+                    },
+                    .requested_respawn => {
+                        // Respawn immediately.
+                    },
+                    .crashed => {
+                        // This could have crashed before or after being ready.
+                        // TODO: Work out what to do here. For now, sleep for 3 seconds.
+                        try io.sleep(.fromMilliseconds(3000), .awake);
+                    },
+                    .glitched_out, .unknown_shutdown_failure => {
+                        // Don't even attempt to recover from these.
+                        break :main_loop;
+                    },
+                }
+
+                try d.svt.start(io);
             },
-            .stdout_dead => {
-                log.info("stdout dead", .{});
+            .stdout_dead => |d| {
+                log.info("[{s}] stdout dead", .{d.svt.spec.id});
             },
         }
     }
@@ -160,7 +195,7 @@ pub const supervised_task_t = struct {
 
     fn task_stdout_read(svt: *supervised_task_t, io: Io, stdout: Io.File) void {
         defer svt.response_queue.putOne(io, .{
-            .stdout_dead = {},
+            .stdout_dead = .{ .svt = svt },
         }) catch |e| {
             log.err("error when announcing task stdout close: {}", .{e});
         };
@@ -207,96 +242,65 @@ pub const supervised_task_t = struct {
     fn task_spawn_wait(svt: *supervised_task_t, io: Io) void {
         var exit_status: exit_status_t = .startup_failed;
         defer svt.response_queue.putOne(io, .{
-            .task_dead = exit_status,
+            .task_dead = .{ .svt = svt, .status = exit_status },
         }) catch |e| {
             log.err("error when announcing task stop: {}", .{e});
         };
 
-        while (true) {
-            exit_status = .startup_failed;
+        exit_status = .startup_failed;
 
-            {
-                svt.got_ready = false;
-                svt.child_process_lock.lock(io) catch return;
-                defer svt.child_process_lock.unlock(io);
-                svt.child_process = std.process.spawn(io, .{
-                    .argv = svt.spec.argv,
-                    .stdin = .pipe,
-                    .stdout = .pipe,
-                }) catch |e| {
-                    log.err("error when spawning task: {}", .{e});
-                    return;
-                };
-                svt.thread_cleanup_pool.concurrent(
-                    io,
-                    supervised_task_t.task_stdout_read,
-                    .{ svt, io, svt.child_process.?.stdout.? },
-                ) catch |e| {
-                    log.err("error when spawning stdout read thread: {}", .{e});
-                    return;
-                };
-            }
-            defer (lock_cancelled: {
-                svt.child_process_lock.lock(io) catch break :lock_cancelled;
-                defer svt.child_process_lock.unlock(io);
-                if (svt.child_process) |*child_process| {
-                    defer svt.child_process = null;
-                    if (child_process.stdin) |*stdin| {
-                        defer child_process.stdin = null;
-                        stdin.close(io);
-                    }
-                    if (child_process.stdout) |*stdout| {
-                        defer child_process.stdout = null;
-                        stdout.close(io);
-                    }
-                    exit_status = status: {
-                        break :status decode_term(child_process.wait(io) catch |e| {
-                            log.err("error during task wait: {}", .{e});
-                            break :status .unknown_shutdown_failure;
-                        });
-                    };
-                }
-            });
-
-            // Wait on child process
-            exit_status = .unknown_shutdown_failure;
-            exit_status = status: {
-                break :status decode_term(svt.child_process.?.wait(io) catch |e| {
-                    log.err("error during task wait: {}", .{e});
-                    break :status .unknown_shutdown_failure;
-                });
+        {
+            svt.got_ready = false;
+            svt.child_process_lock.lock(io) catch return;
+            defer svt.child_process_lock.unlock(io);
+            svt.child_process = std.process.spawn(io, .{
+                .argv = svt.spec.argv,
+                .stdin = .pipe,
+                .stdout = .pipe,
+            }) catch |e| {
+                log.err("error when spawning task: {}", .{e});
+                return;
             };
-            svt.child_process = null;
-
-            // Handle based on exit status!
-            switch (exit_status) {
-                .ok => {
-                    // If something shuts down safely, we can shut everything else down.
-                    return;
-                },
-                .startup_failed => {
-                    // We have to wait until it's been updated.
-                    // TODO! For now we're sleeping for 3 seconds.
-                    io.sleep(.fromMilliseconds(3000), .awake) catch return;
-                },
-                .failed_while_running => {
-                    // Sleep for half a second and then reload.
-                    io.sleep(.fromMilliseconds(500), .awake) catch return;
-                },
-                .requested_respawn => {
-                    // Respawn immediately.
-                },
-                .crashed => {
-                    // This could have crashed before or after being ready.
-                    // TODO: Work out what to do here. For now, sleep for 3 seconds.
-                    io.sleep(.fromMilliseconds(3000), .awake) catch return;
-                },
-                .glitched_out, .unknown_shutdown_failure => {
-                    // Don't even attempt to recover from these.
-                    return;
-                },
-            }
+            svt.thread_cleanup_pool.concurrent(
+                io,
+                supervised_task_t.task_stdout_read,
+                .{ svt, io, svt.child_process.?.stdout.? },
+            ) catch |e| {
+                log.err("error when spawning stdout read thread: {}", .{e});
+                return;
+            };
         }
+        defer (lock_cancelled: {
+            svt.child_process_lock.lock(io) catch break :lock_cancelled;
+            defer svt.child_process_lock.unlock(io);
+            if (svt.child_process) |*child_process| {
+                defer svt.child_process = null;
+                if (child_process.stdin) |*stdin| {
+                    defer child_process.stdin = null;
+                    stdin.close(io);
+                }
+                if (child_process.stdout) |*stdout| {
+                    defer child_process.stdout = null;
+                    stdout.close(io);
+                }
+                exit_status = status: {
+                    break :status decode_term(child_process.wait(io) catch |e| {
+                        log.err("error during task wait: {}", .{e});
+                        break :status .unknown_shutdown_failure;
+                    });
+                };
+            }
+        });
+
+        // Wait on child process
+        exit_status = .unknown_shutdown_failure;
+        exit_status = status: {
+            break :status decode_term(svt.child_process.?.wait(io) catch |e| {
+                log.err("error during task wait: {}", .{e});
+                break :status .unknown_shutdown_failure;
+            });
+        };
+        svt.child_process = null;
     }
 
     fn decode_term(term: std.process.Child.Term) exit_status_t {
