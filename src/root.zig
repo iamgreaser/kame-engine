@@ -88,3 +88,7 @@ pub fn path(comptime parts: []const []const u8) []const u8 {
         return parts[0];
     }
 }
+test path {
+    try std.testing.expectEqualSlices(u8, "yes", path(&.{"yes"}));
+    try std.testing.expectEqualSlices(u8, "." ++ PSEP ++ "run", path(&.{ ".", "run" }));
+}
