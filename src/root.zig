@@ -5,10 +5,15 @@ const std = @import("std");
 const log = std.log.scoped(.kade);
 const Io = std.Io;
 
+//
 // Protocols supported
+//
 pub const msg_to_supervisor_t = @import("protocol/supervisor.zig").msg_to_supervisor_t;
 pub const msg_from_supervisor_t = @import("protocol/supervisor.zig").msg_from_supervisor_t;
 
+//
+// Message packing and unpacking
+//
 pub fn write_any(writer: *Io.Writer, comptime T: type, v: *const T) !void {
     switch (@typeInfo(T)) {
         .void => {},
@@ -66,4 +71,20 @@ pub fn write_msg_and_flush(writer: *Io.Writer, comptime T: type, v: *const T) !v
     // No, really, ship it!
     try writer.flush();
     //log.debug("sent {d} bytes", .{2 + msg_len});
+}
+
+//
+// Path handling
+//
+
+/// Path separator, for making paths at comptime.
+pub const PSEP = [1]u8{std.fs.path.sep};
+
+/// Make a path at comptime.
+pub fn path(comptime parts: []const []const u8) []const u8 {
+    if (parts.len >= 2) {
+        return parts[0] ++ PSEP ++ comptime path(parts[1..]);
+    } else {
+        return parts[0];
+    }
 }

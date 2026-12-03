@@ -20,6 +20,16 @@ pub const task_response_t = union(enum) {
     stdout_dead: void,
 };
 
+// Currently using a constant list for this!
+const task_specs: []const task_spec_t = &.{
+    .{
+        .id = "child",
+        .argv = &.{
+            kade.path(&.{ ".", "zig-out", "bin", "kade-child" }),
+        },
+    },
+};
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
 
@@ -42,14 +52,8 @@ pub fn main(init: std.process.Init) !void {
     defer thread_cleanup_pool.cancel(io);
 
     // We spawn our tasks like so.
-    const sep = [1]u8{std.fs.path.sep};
-    const svt_child_spec: task_spec_t = .{
-        .argv = &.{
-            "." ++ sep ++ "zig-out" ++ sep ++ "bin" ++ sep ++ "kade-child",
-        },
-    };
     var svt_child: supervised_task_t = .{
-        .spec = &svt_child_spec,
+        .spec = &task_specs[0],
         .response_queue = &response_queue,
         .thread_cleanup_pool = &thread_cleanup_pool,
     };
@@ -71,6 +75,9 @@ pub fn main(init: std.process.Init) !void {
 
 /// A specification for a task that needs supervising.
 pub const task_spec_t = struct {
+    /// A name to identify this task by.
+    id: []const u8,
+
     /// Program filename and arguments.
     /// The program filename MUST be a path to a file! It can be relative or absolute.
     /// - `./some_executable` is OK.
@@ -91,15 +98,16 @@ pub const task_spec_t = struct {
     }
 };
 test task_spec_t {
-    const sep = [1]u8{std.fs.path.sep};
+    const PSEP = kade.PSEP;
     const spec: task_spec_t = .{
+        .id = "example",
         .argv = &.{
-            "." ++ sep ++ "zig-out" ++ sep ++ "bin" ++ sep ++ "example-program",
+            kade.path(&.{ ".", "zig-out", "bin", "example-program" }),
             "--example",
             "12345",
         },
     };
-    try std.testing.expectEqualSlices(u8, "." ++ sep ++ "zig-out" ++ sep ++ "bin", spec.exe_dir());
+    try std.testing.expectEqualSlices(u8, "." ++ PSEP ++ "zig-out" ++ PSEP ++ "bin", spec.exe_dir());
     try std.testing.expectEqualSlices(u8, "example-program", spec.exe_basename());
 }
 
