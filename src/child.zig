@@ -226,6 +226,8 @@ pub fn app_deinit(io: Io) void {
     sdl_state.deinit();
 }
 
+pub var stdin_dead: std.atomic.Value(bool) = .init(false);
+
 pub fn main(init: std.process.Init) !u8 {
     const io = init.io;
 
@@ -246,29 +248,16 @@ pub fn main(init: std.process.Init) !u8 {
     // Announce ready!
     try kade.write_msg_and_flush(stdout_writer, kade.msg_to_supervisor_t, &.ready);
 
-    var keep_looping_cond: Io.Condition = .init;
-    var dummy_mutex: Io.Mutex = .init;
-    try dummy_mutex.lock(io);
-    defer dummy_mutex.unlock(io);
-    var stdin_fut = try io.concurrent(task_stdin, .{ io, &keep_looping_cond });
+    var stdin_fut = try io.concurrent(task_stdin, .{io});
     defer _ = stdin_fut.cancel(io) catch {};
-    while (true) {
-        no_cond_fired: {
-            keep_looping_cond.waitTimeout(
-                io,
-                &dummy_mutex,
-                .{ .duration = .{ .raw = .fromMicroseconds(1_000_000 / 60), .clock = .awake } },
-            ) catch |e| switch (e) {
-                error.Timeout => break :no_cond_fired, // OK
-                else => |maybe_ct_e| return maybe_ct_e,
-            };
-            return 0;
-        }
-
+    while (!stdin_dead.load(.acquire)) {
         if (try app_tick(io)) |return_code| {
             return return_code;
         }
+        try io.sleep(.fromMicroseconds(1_000_000 / 60), .awake);
     }
+
+    return 0;
 }
 
 pub fn app_tick(io: Io) !?u8 {
@@ -323,8 +312,10 @@ pub fn app_tick(io: Io) !?u8 {
     return null;
 }
 
-fn task_stdin(io: Io, keep_looping_cond: *Io.Condition) !void {
-    defer keep_looping_cond.broadcast(io);
+fn task_stdin(io: Io) !void {
+    defer log.info("stdin task stopped", .{});
+    defer stdin_dead.store(true, .release);
+    defer log.info("stdin task signalling stop", .{});
     const stdin_file = Io.File.stdin();
     var stdin_reader_buf: [2 + 0xFFFF]u8 = undefined;
     var stdin_reader_obj = stdin_file.readerStreaming(io, &stdin_reader_buf);

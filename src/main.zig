@@ -191,17 +191,28 @@ pub const supervised_task_t = struct {
     }
 
     pub fn stop(svt: *supervised_task_t, io: Io) void {
+        log.info("Stopping {s}", .{svt.spec.id});
+        defer log.info("{s} stopped", .{svt.spec.id});
+        // Cut stdin, so the process knows to clean up
         if (svt.child_stdin) |*f| {
             defer svt.child_stdin = null;
+            log.info("Closing stdin {s}", .{svt.spec.id});
             f.close(io);
+            log.info("Closed stdin {s}", .{svt.spec.id});
         }
-        if (svt.thread_spawn_wait) |*thread| {
-            defer svt.thread_spawn_wait = null;
-            thread.await(io);
-        }
+        // Cut stdout, so the process can't attempt a state dump
         if (svt.child_stdout) |*f| {
             defer svt.child_stdout = null;
+            log.info("Closing stdout {s}", .{svt.spec.id});
             f.close(io);
+            log.info("Closed stdout {s}", .{svt.spec.id});
+        }
+        // Wait for the thread to exit
+        if (svt.thread_spawn_wait) |*thread| {
+            defer svt.thread_spawn_wait = null;
+            log.info("Waiting for {s}", .{svt.spec.id});
+            thread.await(io);
+            log.info("Waited for {s}", .{svt.spec.id});
         }
 
         // Clean this up to the bare minimum
