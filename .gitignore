@@ -1,5 +1,8 @@
-# Outputs
+# Zig outputs
 zig-out/
 zig-pkg/
 .zig-cache/
+
+# Documentation outputs
+*.pdf
 

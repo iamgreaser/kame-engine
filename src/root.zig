@@ -14,40 +14,58 @@ pub const msg_from_supervisor_t = @import("protocol/supervisor.zig").msg_from_su
 //
 // Message packing and unpacking
 //
-pub fn write_any(writer: *Io.Writer, comptime T: type, v: *const T) !void {
+pub fn write_any(writer: *Io.Writer, comptime T: type, comptime is_final: bool, v: *const T) !void {
     switch (@typeInfo(T)) {
         .void => {},
         .int => try writer.writeInt(T, v.*, .little),
-        .@"enum" => try write_any(writer, @TypeOf(@backingInt(v.*)), &@backingInt(v.*)),
+        .@"enum" => try write_any(writer, @TypeOf(@backingInt(v.*)), is_final, &@backingInt(v.*)),
         .@"union" => switch (v.*) {
             inline else => |*d, ct_tag| {
-                try write_any(writer, @TypeOf(ct_tag), &ct_tag);
-                try write_any(writer, @TypeOf(d.*), d);
+                try write_any(writer, @TypeOf(ct_tag), is_final, &ct_tag);
+                try write_any(writer, @TypeOf(d.*), is_final, d);
             },
+        },
+        .@"struct" => |ti| inline for (ti.field_names, ti.field_types, 0..) |fi_name, fi_type, i| {
+            const field_final = is_final and (i == ti.field_names.len - 1);
+            if (field_final and fi_type == []const u8) {
+                // Only the last field can be a variable type
+                try writer.writeAll(@field(v.*, fi_name));
+            } else {
+                try write_any(writer, fi_type, field_final, &@field(v.*, fi_name));
+            }
         },
         else => |ti_tag| @compileError("unsupported typeinfo " ++ @tagName(ti_tag) ++ " for type " ++ @typeName(T)),
     }
 }
 
-pub fn read_any(reader: *Io.Reader, comptime T: type, v: *T) !void {
+pub fn read_any(reader: *Io.Reader, comptime T: type, comptime is_final: bool, v: *T) !void {
     switch (@typeInfo(T)) {
         .void => {},
         .int => v.* = try reader.takeInt(T, .little),
         .@"enum" => |ti| {
             var tagint: ti.tag_type = undefined;
-            try read_any(reader, @TypeOf(tagint), &tagint);
+            try read_any(reader, @TypeOf(tagint), is_final, &tagint);
             v.* = @fromBackingInt(tagint);
         },
         .@"union" => |ti| {
             var tag: ti.tag_type.? = undefined;
-            try read_any(reader, @TypeOf(tag), &tag);
+            try read_any(reader, @TypeOf(tag), is_final, &tag);
             switch (tag) {
                 _ => return error.InvalidTag,
                 inline else => |ct_tag| {
                     v.* = @unionInit(T, @tagName(ct_tag), undefined);
                     const inner = &@field(v.*, @tagName(ct_tag));
-                    try read_any(reader, @TypeOf(inner.*), inner);
+                    try read_any(reader, @TypeOf(inner.*), is_final, inner);
                 },
+            }
+        },
+        .@"struct" => |ti| inline for (ti.field_names, ti.field_types, 0..) |fi_name, fi_type, i| {
+            const field_final = is_final and (i == ti.field_names.len - 1);
+            if (field_final and fi_type == []const u8) {
+                // Only the last field can be a variable type
+                @field(v.*, fi_name) = try reader.peekGreedy(0);
+            } else {
+                try read_any(reader, fi_type, field_final, &@field(v.*, fi_name));
             }
         },
         else => |ti_tag| @compileError("unsupported typeinfo " ++ @tagName(ti_tag) ++ " for type " ++ @typeName(T)),
@@ -61,7 +79,7 @@ pub fn write_msg_and_flush(writer: *Io.Writer, comptime T: type, v: *const T) !v
     var ws_writer = Io.Writer.fixed(ws[2..]);
 
     // Write the message
-    try write_any(&ws_writer, T, v);
+    try write_any(&ws_writer, T, true, v);
 
     // Fill in length
     const msg_len: u16 = @intCast(ws_writer.buffered().len);
@@ -128,7 +146,9 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
             const stdout_writer = &stdout_writer_obj.interface;
 
             // Announce ready!
-            try write_msg_and_flush(stdout_writer, msg_to_supervisor_t, &.ready);
+            try write_msg_and_flush(stdout_writer, msg_to_supervisor_t, &.{
+                .ready = .{ .tcp_server_port = 0, .type_id = "renderer" },
+            });
 
             log.info("KADE child process ready", .{});
 
@@ -158,7 +178,7 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
                 defer stdin_reader.discardAll(rawmsg.len) catch unreachable;
                 var msg_reader = Io.Reader.fixed(rawmsg);
                 var msg: msg_from_supervisor_t = undefined;
-                try read_any(&msg_reader, @TypeOf(msg), &msg);
+                try read_any(&msg_reader, @TypeOf(msg), true, &msg);
                 log.debug("msg: {any}", .{msg});
             }
         }

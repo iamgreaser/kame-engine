@@ -201,7 +201,7 @@ pub fn app_tick(app: *@This()) !?u8 {
                 C.SDL_EVENT_QUIT => return 0, // Standard exit
                 C.SDL_EVENT_KEY_DOWN => switch (ev.key.key) {
                     C.SDLK_ESCAPE => return 0, // Standard exit
-                    C.SDLK_F5 => return 3, // Requested restart
+                    C.SDLK_F5 => return 2, // Requested restart
                     else => {},
                 },
                 else => {},

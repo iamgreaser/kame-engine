@@ -253,15 +253,15 @@ pub const supervised_task_t = struct {
             defer proto_reader.discardAll(sz) catch unreachable;
             var reader = Io.Reader.fixed(view);
             var msg: kade.msg_to_supervisor_t = undefined;
-            try kade.read_any(&reader, @TypeOf(msg), &msg);
+            try kade.read_any(&reader, @TypeOf(msg), true, &msg);
 
             // Process message
             log.debug("msg {any}", .{msg});
             switch (msg) {
-                .ready => {
+                .ready => |ready| {
                     if (!svt.got_ready) {
                         svt.got_ready = true;
-                        log.info("task ready", .{});
+                        log.info("task ready - type ID \"{s}\", TCP port {d}", .{ ready.type_id, ready.tcp_server_port });
                     }
                 },
             }
@@ -304,7 +304,7 @@ pub const supervised_task_t = struct {
 
         // Reap when done
         defer exit_status = status: {
-            break :status decode_term(child.wait(io) catch |e| {
+            break :status svt.decode_term(child.wait(io) catch |e| {
                 // Might have been snagged earlier
                 log.err("error during task wait: {}", .{e});
                 break :status .unknown_shutdown_failure;
@@ -320,13 +320,15 @@ pub const supervised_task_t = struct {
         };
     }
 
-    fn decode_term(term: std.process.Child.Term) exit_status_t {
+    fn decode_term(svt: *supervised_task_t, term: std.process.Child.Term) exit_status_t {
         return switch (term) {
             .exited => |exit_code| switch (exit_code) {
                 0 => .ok,
-                1 => .startup_failed,
-                2 => .failed_while_running,
-                3 => .requested_respawn,
+                1 => if (svt.got_ready)
+                    .failed_while_running
+                else
+                    .startup_failed,
+                2 => .requested_respawn,
                 else => .glitched_out,
             },
             .signal => .crashed,
