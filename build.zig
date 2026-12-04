@@ -7,7 +7,7 @@ pub fn build(b: *std.Build) void {
 
     const translate_c = b.dependency("translate_c", .{});
     const c_libs: Translator = .init(translate_c, .{
-        .c_source_file = b.path("src/c_includes.h"),
+        .c_source_file = b.path("src/renderer/c_includes.h"),
         .target = target,
         .optimize = optimize,
         .link_system_libs = &.{
@@ -34,9 +34,9 @@ pub fn build(b: *std.Build) void {
     });
 
     const child_exe = b.addExecutable(.{
-        .name = "kade-child",
+        .name = "kade-renderer",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/child.zig"),
+            .root_source_file = b.path("src/renderer/main.zig"),
             .target = target,
             .optimize = optimize,
             .imports = &.{
