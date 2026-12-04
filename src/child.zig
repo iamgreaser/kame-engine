@@ -9,8 +9,7 @@ const kade = @import("kade");
 const C = @import("C");
 const GL = @import("GL.zig");
 
-pub const screen_xlen = 1024;
-pub const screen_ylen = 768;
+const sdl_state_t = @import("sdl_state_t.zig");
 
 //
 // Variables
@@ -37,90 +36,6 @@ pub fn main(init: std.process.Init) !u8 {
     return try app_interface.run(init);
 }
 
-pub const sdl_state_t = struct {
-    window: *C.SDL_Window,
-    gl_context: @typeInfo(C.SDL_GLContext).optional.child,
-
-    pub fn init() !sdl_state_t {
-        var sdl: sdl_state_t = undefined;
-
-        // Set up SDL
-        if (!C.SDL_Init(C.SDL_INIT_VIDEO | C.SDL_INIT_EVENTS)) {
-            log.err("Failed to initialise SDL: {s}", .{C.SDL_GetError()});
-            return error.Failed;
-        }
-        errdefer C.SDL_Quit();
-
-        // Create our window
-        sdl.window = C.SDL_CreateWindow(
-            "レンデ　３",
-            screen_xlen,
-            screen_ylen,
-            C.SDL_WINDOW_OPENGL | C.SDL_WINDOW_ALWAYS_ON_TOP,
-        ) orelse {
-            log.err("Failed to create SDL window: {s}", .{C.SDL_GetError()});
-            return error.Failed;
-        };
-        errdefer C.SDL_DestroyWindow(sdl.window);
-
-        // Create our OpenGL context
-        // TODO: Find out what we can get away with!
-        inline for (&.{
-            .{ "RED_SIZE", 8 },
-            .{ "GREEN_SIZE", 8 },
-            .{ "BLUE_SIZE", 8 },
-            .{ "ALPHA_SIZE", 8 },
-            .{ "DEPTH_SIZE", 24 },
-            .{ "STENCIL_SIZE", 8 },
-            .{ "DOUBLEBUFFER", 1 },
-            .{ "CONTEXT_PROFILE_MASK", C.SDL_GL_CONTEXT_PROFILE_ES },
-            .{ "CONTEXT_MAJOR_VERSION", 3 },
-            .{ "CONTEXT_MINOR_VERSION", 0 },
-            .{ "CONTEXT_FLAGS", C.SDL_GL_CONTEXT_DEBUG_FLAG },
-        }) |t| {
-            const k, const v = t;
-            if (!C.SDL_GL_SetAttribute(@field(C, "SDL_GL_" ++ k), v)) {
-                log.err("Failed to set OpenGL attribute {s}: {s}", .{ k, C.SDL_GetError() });
-                return error.Failed;
-            }
-        }
-        sdl.gl_context = C.SDL_GL_CreateContext(
-            sdl.window,
-        ) orelse {
-            log.err("Failed to create OpenGL context: {s}", .{C.SDL_GetError()});
-            return error.Failed;
-        };
-        errdefer _ = C.SDL_GL_DestroyContext(sdl.gl_context);
-
-        // Use our OpenGL context
-        if (!C.SDL_GL_MakeCurrent(sdl.window, sdl.gl_context)) {
-            log.err("Failed to make GL context current: {s}", .{C.SDL_GetError()});
-            return error.Failed;
-        }
-        errdefer _ = C.SDL_GL_MakeCurrent(sdl.window, null);
-
-        // Set up our OpenGL wrapper
-        try GL.init_wrapper();
-
-        // Return!
-        return sdl;
-    }
-
-    pub fn deinit(sdl: *sdl_state_t) void {
-        _ = C.SDL_GL_MakeCurrent(sdl.window, null);
-        _ = C.SDL_GL_DestroyContext(sdl.gl_context);
-        C.SDL_DestroyWindow(sdl.window);
-        C.SDL_Quit();
-    }
-
-    pub fn send_frame(sdl: *sdl_state_t) !void {
-        if (!C.SDL_GL_SwapWindow(sdl.window)) {
-            log.err("Failed to swap window buffers: {s}", .{C.SDL_GetError()});
-            return error.Failed;
-        }
-    }
-};
-
 var sprog_test: GL.program_ref_t = .none;
 var vbo_main: GL.buffer_ref_t = .none;
 const va_main = [_](struct { v: [3]f32, c: [3]f32 }){
@@ -135,7 +50,7 @@ const znear = 0.02; // 2cm
 const zfar = 200.0; // 200m
 // 10^4 difference
 var mat_proj = [4][4]f32{
-    .{ @as(f32, screen_ylen) / @as(f32, screen_xlen), 0.0, 0.0, 0.0 },
+    .{ @as(f32, sdl_state_t.screen_ylen) / @as(f32, sdl_state_t.screen_xlen), 0.0, 0.0, 0.0 },
     .{ 0.0, 1.0, 0.0, 0.0 },
     .{ 0.0, 0.0, zfar / (znear - zfar), -1.0 },
     .{ 0.0, 0.0, (znear * zfar) / (znear - zfar), 0.0 },
@@ -162,6 +77,9 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
     };
     app.sdl = try sdl_state_t.init();
     errdefer app.sdl.deinit();
+
+    // Set up our OpenGL wrapper
+    try GL.init_wrapper();
 
     // Compile and link a shader program
     const sprog_test_v = GL.CreateShader(.vertex);
