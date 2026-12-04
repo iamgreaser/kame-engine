@@ -92,3 +92,75 @@ test path {
     try std.testing.expectEqualSlices(u8, "yes", path(&.{"yes"}));
     try std.testing.expectEqualSlices(u8, "." ++ PSEP ++ "run", path(&.{ ".", "run" }));
 }
+
+//
+// Application
+//
+pub const supervised_app_options_t = struct {
+    app_t: type,
+};
+pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
+    return struct {
+        pub const vtable_t = struct {
+            app_init: *const fn (app: *options.app_t, init: std.process.Init) anyerror!void,
+            app_deinit: *const fn (app: *options.app_t) void,
+            app_tick: *const fn (app: *options.app_t) anyerror!?u8,
+        };
+        const Self = @This();
+        app: *options.app_t,
+        vtable: *const vtable_t,
+        stdin_dead: std.atomic.Value(bool) = .init(false),
+
+        pub fn run(sa: *Self, init_data: std.process.Init) !u8 {
+            const io = init_data.io;
+
+            log.info("KADE child process starting", .{});
+            defer log.info("KADE child process stopped.", .{});
+
+            try sa.vtable.app_init(sa.app, init_data);
+            defer sa.vtable.app_deinit(sa.app);
+
+            log.info("KADE child process announcing ready", .{});
+
+            const stdout_file = Io.File.stdout();
+            var stdout_writer_buf: [2 + 0xFFFF]u8 = undefined;
+            var stdout_writer_obj = stdout_file.writerStreaming(io, &stdout_writer_buf);
+            const stdout_writer = &stdout_writer_obj.interface;
+
+            // Announce ready!
+            try write_msg_and_flush(stdout_writer, msg_to_supervisor_t, &.ready);
+
+            log.info("KADE child process ready", .{});
+
+            var stdin_fut = try io.concurrent(task_stdin, .{ sa, io });
+            defer _ = stdin_fut.cancel(io) catch {};
+            while (!sa.stdin_dead.load(.acquire)) {
+                if (try sa.vtable.app_tick(sa.app)) |return_code| {
+                    return return_code;
+                }
+                try io.sleep(.fromMicroseconds(1_000_000 / 60), .awake);
+            }
+
+            return 0;
+        }
+
+        fn task_stdin(sa: *Self, io: Io) !void {
+            defer log.info("stdin task stopped", .{});
+            defer sa.stdin_dead.store(true, .release);
+            defer log.info("stdin task signalling stop", .{});
+            const stdin_file = Io.File.stdin();
+            var stdin_reader_buf: [2 + 0xFFFF]u8 = undefined;
+            var stdin_reader_obj = stdin_file.readerStreaming(io, &stdin_reader_buf);
+            const stdin_reader = &stdin_reader_obj.interface;
+            while (true) {
+                const sz = try stdin_reader.takeInt(u16, .little);
+                const rawmsg = try stdin_reader.peek(sz);
+                defer stdin_reader.discardAll(rawmsg.len) catch unreachable;
+                var msg_reader = Io.Reader.fixed(rawmsg);
+                var msg: msg_from_supervisor_t = undefined;
+                try read_any(&msg_reader, @TypeOf(msg), &msg);
+                log.debug("msg: {any}", .{msg});
+            }
+        }
+    };
+}

@@ -12,10 +12,30 @@ const GL = @import("GL.zig");
 pub const screen_xlen = 1024;
 pub const screen_ylen = 768;
 
-pub const task_responses_t = union(enum) {
-    hello: anyerror!i32,
-    exit_time: anyerror!void,
+//
+// Variables
+//
+io: Io,
+sdl: sdl_state_t,
+
+//
+// Interface
+//
+var app_data: @This() = undefined;
+var app_interface: kade.supervised_app_t(.{
+    .app_t = @This(),
+}) = .{
+    .app = &app_data,
+    .vtable = &.{
+        .app_init = app_init,
+        .app_deinit = app_deinit,
+        .app_tick = app_tick,
+    },
 };
+
+pub fn main(init: std.process.Init) !u8 {
+    return try app_interface.run(init);
+}
 
 pub const sdl_state_t = struct {
     window: *C.SDL_Window,
@@ -101,7 +121,6 @@ pub const sdl_state_t = struct {
     }
 };
 
-var sdl_state: sdl_state_t = undefined;
 var sprog_test: GL.program_ref_t = .none;
 var vbo_main: GL.buffer_ref_t = .none;
 const va_main = [_](struct { v: [3]f32, c: [3]f32 }){
@@ -136,11 +155,13 @@ var mat_model = [4][4]f32{
 
 var ang_rot_z: f32 = 0.0;
 
-pub fn app_init(io: Io) !void {
-    _ = io;
-
-    sdl_state = try sdl_state_t.init();
-    errdefer sdl_state.deinit();
+pub fn app_init(app: *@This(), init: std.process.Init) !void {
+    app.* = .{
+        .io = init.io,
+        .sdl = undefined, // FILLED IN BELOW
+    };
+    app.sdl = try sdl_state_t.init();
+    errdefer app.sdl.deinit();
 
     // Compile and link a shader program
     const sprog_test_v = GL.CreateShader(.vertex);
@@ -218,52 +239,13 @@ pub fn app_init(io: Io) !void {
     }
 }
 
-pub fn app_deinit(io: Io) void {
-    _ = io;
-
+pub fn app_deinit(app: *@This()) void {
     GL.DeleteProgram(sprog_test);
 
-    sdl_state.deinit();
+    app.sdl.deinit();
 }
 
-pub var stdin_dead: std.atomic.Value(bool) = .init(false);
-
-pub fn main(init: std.process.Init) !u8 {
-    const io = init.io;
-
-    log.info("KADE child process starting", .{});
-    defer log.info("KADE child process stopped.", .{});
-
-    try app_init(io);
-    defer app_deinit(io);
-
-    log.info("KADE child process announcing ready", .{});
-
-    const stdout_file = Io.File.stdout();
-    var stdout_writer_buf: [2 + 0xFFFF]u8 = undefined;
-    var stdout_writer_obj = stdout_file.writerStreaming(io, &stdout_writer_buf);
-    const stdout_writer = &stdout_writer_obj.interface;
-
-    // Announce ready!
-    try kade.write_msg_and_flush(stdout_writer, kade.msg_to_supervisor_t, &.ready);
-
-    log.info("KADE child process ready", .{});
-
-    var stdin_fut = try io.concurrent(task_stdin, .{io});
-    defer _ = stdin_fut.cancel(io) catch {};
-    while (!stdin_dead.load(.acquire)) {
-        if (try app_tick(io)) |return_code| {
-            return return_code;
-        }
-        try io.sleep(.fromMicroseconds(1_000_000 / 60), .awake);
-    }
-
-    return 0;
-}
-
-pub fn app_tick(io: Io) !?u8 {
-    _ = io;
-
+pub fn app_tick(app: *@This()) !?u8 {
     // Put something onto the screen
     GL.ClearColor(0.5, 0.0, 0.3, 0.0);
     GL.Clear(.mask(&.{ .color, .depth, .stencil }));
@@ -278,13 +260,13 @@ pub fn app_tick(io: Io) !?u8 {
         defer GL.BindVertexArray(.none);
         GL.DrawArrays(.triangles, 0, @intCast(va_main.len));
     }
-    try sdl_state.send_frame();
+    try app.sdl.send_frame();
     if (GL.GetError() != .none) return error.FailedAtEnd;
 
     // Update
     ang_rot_z = @mod(ang_rot_z + (3.141593 * 2.0 / 60.0 / 3.0), 3.141593 * 2.0);
     {
-        // currently doing a Y axiz rotation for testing
+        // currently doing a Y axis rotation for testing
         const sz = @sin(ang_rot_z);
         const cz = @cos(ang_rot_z);
         mat_model[2][2] = cz;
@@ -312,40 +294,3 @@ pub fn app_tick(io: Io) !?u8 {
     // Keep going!
     return null;
 }
-
-fn task_stdin(io: Io) !void {
-    defer log.info("stdin task stopped", .{});
-    defer stdin_dead.store(true, .release);
-    defer log.info("stdin task signalling stop", .{});
-    const stdin_file = Io.File.stdin();
-    var stdin_reader_buf: [2 + 0xFFFF]u8 = undefined;
-    var stdin_reader_obj = stdin_file.readerStreaming(io, &stdin_reader_buf);
-    const stdin_reader = &stdin_reader_obj.interface;
-    while (true) {
-        const sz = try stdin_reader.takeInt(u16, .little);
-        const rawmsg = try stdin_reader.peek(sz);
-        defer stdin_reader.discardAll(rawmsg.len) catch unreachable;
-        var msg_reader = Io.Reader.fixed(rawmsg);
-        const msg_class: msg_class_t = @fromBackingInt(try msg_reader.takeInt(u8, .little));
-        log.debug("msg class: {X:0>2} = {}", .{ @backingInt(msg_class), msg_class });
-    }
-}
-
-pub const msg_class_t = enum(u8) {
-    supervision = 0x01,
-    _,
-};
-pub const msg_supervision_class_t = enum(u8) {
-    shutdown_request = 0x80,
-    _,
-};
-pub const msg_t = union(msg_class_t) {
-    supervision: msg_supervision_t,
-};
-pub const msg_supervision_t = union(msg_supervision_class_t) {
-    shutdown_request: shutdown_request_t,
-
-    pub const shutdown_request_t = struct {
-        // Nothing.
-    };
-};
