@@ -1,0 +1,47 @@
+//! Supervised child task test for KADE.
+
+const std = @import("std");
+const log = std.log.scoped(.session);
+const Io = std.Io;
+
+const kade = @import("kade");
+
+//
+// Variables
+//
+io: Io,
+
+//
+// Interface
+//
+var app_data: @This() = undefined;
+var app_interface: kade.supervised_app_t(.{
+    .app_t = @This(),
+}) = .{
+    .app = &app_data,
+    .vtable = &.{
+        .app_init = app_init,
+        .app_deinit = app_deinit,
+        .app_tick = app_tick,
+    },
+};
+
+pub fn main(init: std.process.Init) !u8 {
+    return try app_interface.run(init);
+}
+
+pub fn app_init(app: *@This(), init: std.process.Init) !void {
+    app.* = .{
+        .io = init.io,
+    };
+}
+
+pub fn app_deinit(app: *@This()) void {
+    _ = app;
+}
+
+pub fn app_tick(app: *@This()) !?u8 {
+    // TODO!
+    try app.io.sleep(.fromMicroseconds(1_000_000 / 60), .awake);
+    return null;
+}

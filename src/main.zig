@@ -28,12 +28,12 @@ pub const task_response_t = union(enum) {
 // Currently using a constant list for this!
 const task_specs = [_]task_spec_t{
     .{
-        .id = "renderer1",
+        .id = "renderer",
         .argv = &.{
             kade.path(&.{ ".", "zig-out", "bin", "kade-renderer" }),
         },
     },
-    .{ .id = "renderer2", .argv = &.{kade.path(&.{ ".", "zig-out", "bin", "kade-renderer" })} },
+    .{ .id = "session", .argv = &.{kade.path(&.{ ".", "zig-out", "bin", "kade-session" })} },
 };
 
 // Just in case a child thread somehow escapes, we define this globally.

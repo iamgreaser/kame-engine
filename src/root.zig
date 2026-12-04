@@ -158,7 +158,6 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
                 if (try sa.vtable.app_tick(sa.app)) |return_code| {
                     return return_code;
                 }
-                try io.sleep(.fromMicroseconds(1_000_000 / 60), .awake);
             }
 
             return 0;

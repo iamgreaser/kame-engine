@@ -32,22 +32,7 @@ pub fn build(b: *std.Build) void {
         .name = "kade",
         .root_module = exe_mod,
     });
-
-    const child_exe = b.addExecutable(.{
-        .name = "kade-renderer",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/renderer/main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .imports = &.{
-                .{ .name = "kade", .module = mod },
-                .{ .name = "C", .module = c_libs.mod },
-            },
-        }),
-    });
-
     b.installArtifact(exe);
-    b.installArtifact(child_exe);
 
     const mod_tests = b.addTest(.{ .root_module = mod });
     const run_mod_tests = b.addRunArtifact(mod_tests);
@@ -56,4 +41,34 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_exe_mod_tests.step);
+
+    // Modules
+    const module_names: []const []const u8 = &.{
+        "renderer",
+        "session",
+    };
+    inline for (module_names) |mod_name| {
+        const child_mod = b.createModule(.{
+            .root_source_file = b.path("src/" ++ mod_name ++ "/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = if (comptime std.mem.eql(u8, mod_name, "renderer"))
+                &.{
+                    .{ .name = "kade", .module = mod },
+                    .{ .name = "C", .module = c_libs.mod },
+                }
+            else
+                &.{
+                    .{ .name = "kade", .module = mod },
+                },
+        });
+        const child_exe = b.addExecutable(.{
+            .name = "kade-" ++ mod_name,
+            .root_module = child_mod,
+        });
+        b.installArtifact(child_exe);
+        const child_mod_tests = b.addTest(.{ .root_module = child_mod });
+        const run_child_mod_tests = b.addRunArtifact(child_mod_tests);
+        test_step.dependOn(&run_child_mod_tests.step);
+    }
 }

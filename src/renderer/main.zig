@@ -1,7 +1,7 @@
-//! Supervised child task test for KADE.
+//! OpenGL ES 3.0-based renderer.
 
 const std = @import("std");
-const log = std.log.scoped(.kade_child);
+const log = std.log.scoped(.renderer);
 const Io = std.Io;
 
 const kade = @import("kade");
@@ -210,5 +210,6 @@ pub fn app_tick(app: *@This()) !?u8 {
     }
 
     // Keep going!
+    try app.io.sleep(.fromMicroseconds(1_000_000 / 60), .awake);
     return null;
 }
