@@ -199,6 +199,8 @@ This tells the server that the client is ready to receive instructions and clien
 
 `type_id` is a string denoting the type of service this is.
 
+`type_id` MUST be no more than $2^{6}-1 = 63$ **bytes** (not characters or codepoints!).
+
 ### `0280` Supervisor Welcome
 
 ```
@@ -214,7 +216,6 @@ This is your node ID. If it is ever re-sent, it MUST not change, otherwise this 
 ```
   node_id: u16le,
   tcp_server_port: u16le,
-  sub_id: u16le,
   type_id: [_]u8,
 ```
 
