@@ -238,7 +238,6 @@ pub fn main(init: std.process.Init) !u8 {
     defer app_deinit(io);
 
     log.info("KADE child process announcing ready", .{});
-    log.info("KADE child process ready", .{});
 
     const stdout_file = Io.File.stdout();
     var stdout_writer_buf: [2 + 0xFFFF]u8 = undefined;
@@ -247,6 +246,8 @@ pub fn main(init: std.process.Init) !u8 {
 
     // Announce ready!
     try kade.write_msg_and_flush(stdout_writer, kade.msg_to_supervisor_t, &.ready);
+
+    log.info("KADE child process ready", .{});
 
     var stdin_fut = try io.concurrent(task_stdin, .{io});
     defer _ = stdin_fut.cancel(io) catch {};
