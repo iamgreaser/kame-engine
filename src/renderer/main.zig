@@ -143,20 +143,51 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\uniform highp mat4 u_mat_proj;
         \\uniform highp mat4 u_mat_view;
         \\uniform highp mat4 u_mat_model;
-        \\out lowp vec4 v_color;
+        \\uniform highp uint u_tri_count;
         \\void main() {
-        \\  vec4 v = vec4(V[gl_VertexID].i_std_position, 1.0);
-        \\  v = u_mat_model * v;
-        \\  v = u_mat_view * v;
-        \\  gl_Position = u_mat_proj * v;
-        \\  v_color = vec4(V[gl_VertexID].i_color, 1.0);
+        \\  vec2 full_vmin = vec2(1.0);
+        \\  vec2 full_vmax = vec2(-1.0);
+        \\  for (uint ti = 0U; ti < u_tri_count; ti++) {
+        \\    vec2 vmin = vec2(1.0);
+        \\    vec2 vmax = vec2(-1.0);
+        \\    for (uint vi_offs = 0U; vi_offs < 3U; vi_offs++) {
+        \\      uint vi = (3U*ti) + vi_offs;
+        \\      vec4 v = vec4(V[vi_offs].i_std_position, 1.0);
+        \\      v = u_mat_model * v;
+        \\      v = u_mat_view * v;
+        \\      v = u_mat_proj * v;
+        \\      if (abs(v.w) >= 0.00001) {
+        \\        v.xyz /= v.w;
+        \\      } else {
+        \\        v.xyz /= 0.00001;
+        \\      }
+        \\      vmin = min(vmin, v.xy);
+        \\      vmax = max(vmax, v.xy);
+        \\    }
+        \\    // Only handle non-degenerate triangles
+        \\    if (vmin.x < vmax.x && vmin.y < vmax.y) {
+        \\      full_vmin = min(full_vmin, vmin);
+        \\      full_vmax = max(full_vmax, vmax);
+        \\    }
+        \\  }
+        \\  // If there's nothing to draw, don't draw it.
+        \\  if (!(full_vmin.x < full_vmax.x && full_vmin.y < full_vmax.y)) {
+        \\    full_vmin = vec2(2.0, 2.0);
+        \\    full_vmax = full_vmin;
+        \\  }
+        \\  //full_vmin=vec2(-0.1);full_vmax=vec2(0.1);
+        \\  gl_Position = vec4(mix(full_vmin, full_vmax, bvec2((gl_VertexID&1)!=0,(gl_VertexID&2)!=0)), 0.0, 1.0);
+        \\  //gl_Position=vec4(1.0);
         \\}
         ,
         .fragment =
-        \\in lowp vec4 v_color;
+        \\uniform highp mat4 u_mat_proj;
+        \\uniform highp mat4 u_mat_view;
+        \\uniform highp mat4 u_mat_model;
+        \\uniform highp uint u_tri_count;
         \\out lowp vec4 f_color;
         \\void main() {
-        \\  f_color = v_color;
+        \\  f_color = vec4(1.0, 1.0, 1.0, 1.0);
         \\}
         ,
     });
@@ -225,13 +256,14 @@ pub fn app_tick(app: *@This()) !?u8 {
             GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_mat_view")), 1, .FALSE, @ptrCast(&mat_view));
             GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_mat_model")), 1, .FALSE, @ptrCast(&mat_model));
             GL.Uniform1f(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_ang_rot_z")), ang_rot_z);
+            GL.Uniform1ui(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_tri_count")), @intCast(@divExact(va_main.len, 3)));
 
             GL.BindVertexArray(vao_empty);
             defer GL.BindVertexArray(.none);
             GL.BindBufferBase(.uniform, 0, vbo_main);
             defer GL.BindBufferBase(.uniform, 0, .none);
             GL.UniformBlockBinding(sprog_test_rt, GL.GetUniformBlockIndex(sprog_test_rt, "vertex_data"), 0);
-            GL.DrawArrays(.triangles, 0, @intCast(va_main.len));
+            GL.DrawArrays(.triangle_strip, 0, 4);
         }
     }
     try app.sdl.send_frame();
