@@ -339,3 +339,6 @@ pub fn GetProgrami(program: program_ref_t, comptime pname: program_iv_pname_t) p
     _GetProgramiv(program, pname, &result);
     return @as(*pname.result_type(), @ptrCast(&result)).*;
 }
+
+pub var GetShaderInfoLog: *const fn (shader_ref_t, GLsizei, ?*GLsizei, [*:0]u8) callconv(.c) void = undefined;
+pub var GetProgramInfoLog: *const fn (program_ref_t, GLsizei, ?*GLsizei, [*:0]u8) callconv(.c) void = undefined;

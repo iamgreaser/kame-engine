@@ -281,24 +281,44 @@ fn compile_shader_program(options: struct {
     errdefer GL.DeleteShader(shader_f);
     const program = GL.CreateProgram();
     errdefer GL.DeleteProgram(program);
-    GL.ShaderSource(shader_v, 2, &.{
+    GL.ShaderSource(shader_v, 3, &.{
         options.common,
+        "\n#line 1\n",
         options.vertex,
     }, null);
-    GL.ShaderSource(shader_f, 2, &.{
+    GL.ShaderSource(shader_f, 3, &.{
         options.common,
+        "\n#line 1\n",
         options.fragment,
     }, null);
     if (GL.GetError() != .none) return error.FailedEarly;
     GL.CompileShader(shader_v);
-    if (GL.GetShaderi(shader_v, .compile_status) == .FALSE) return error.FailedVertexShader;
+    if (GL.GetShaderi(shader_v, .compile_status) == .FALSE) {
+        var buf: [4096:0]u8 = undefined;
+        buf[0] = 0;
+        GL.GetShaderInfoLog(shader_v, @sizeOf(@TypeOf(buf)), null, &buf);
+        log.err("Error compiling vertex shader:\n{s}", .{@as([*:0]const u8, &buf)});
+        return error.FailedVertexShader;
+    }
     GL.CompileShader(shader_f);
-    if (GL.GetShaderi(shader_f, .compile_status) == .FALSE) return error.FailedFragmentShader;
+    if (GL.GetShaderi(shader_f, .compile_status) == .FALSE) {
+        var buf: [4096:0]u8 = undefined;
+        buf[0] = 0;
+        GL.GetShaderInfoLog(shader_f, @sizeOf(@TypeOf(buf)), null, &buf);
+        log.err("Error compiling fragment shader:\n{s}", .{@as([*:0]const u8, &buf)});
+        return error.FailedFragmentShader;
+    }
     GL.AttachShader(program, shader_v);
     GL.AttachShader(program, shader_f);
     if (GL.GetError() != .none) return error.FailedAttach;
     GL.LinkProgram(program);
-    if (GL.GetProgrami(program, .link_status) == .FALSE) return error.FailedLink;
+    if (GL.GetProgrami(program, .link_status) == .FALSE) {
+        var buf: [4096:0]u8 = undefined;
+        buf[0] = 0;
+        GL.GetProgramInfoLog(program, @sizeOf(@TypeOf(buf)), null, &buf);
+        log.err("Error linking program:\n{s}", .{@as([*:0]const u8, &buf)});
+        return error.FailedLink;
+    }
     GL.UseProgram(program);
     if (GL.GetError() != .none) return error.FailedUse;
     GL.UseProgram(.none);
