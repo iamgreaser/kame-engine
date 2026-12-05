@@ -33,6 +33,10 @@ pub const GLboolean = enum(C.GLboolean) {
     TRUE = C.GL_TRUE,
     FALSE = C.GL_FALSE,
 };
+pub const GLboolean_int = enum(C.GLint) {
+    TRUE = C.GL_TRUE,
+    FALSE = C.GL_FALSE,
+};
 //pub const GLchar = C.GLchar;
 pub const GLchar = u8;
 pub const GLenum = C.GLenum;
@@ -170,6 +174,7 @@ pub var BindVertexArray: *const fn (vao_ref_t) callconv(.c) void = undefined;
 pub const shader_type_t = enum(GLenum) {
     vertex = C.GL_VERTEX_SHADER,
     fragment = C.GL_FRAGMENT_SHADER,
+    _,
 };
 pub const shader_ref_t = packed struct(GLuint) { v: GLuint };
 pub var CreateShader: *const fn (shader_type_t) callconv(.c) shader_ref_t = undefined;
@@ -195,6 +200,7 @@ pub var BindAttribLocation: *const fn (program_ref_t, GLuint, [*:0]const GLchar)
 
 // GLES3.0 2.12.6 Uniform Variables
 pub var GetUniformLocation: *const fn (program_ref_t, [*:0]const GLchar) callconv(.c) GLint = undefined;
+pub var GetUniformBlockIndex: *const fn (program_ref_t, [*:0]const GLchar) callconv(.c) GLuint = undefined;
 
 // GLES3.0 2.12.6.1 Loading Uniform Variables In The Default Uniform Block
 pub var Uniform1f: *const fn (GLint, GLfloat) callconv(.c) void = undefined;
@@ -225,6 +231,9 @@ pub var UniformMatrix2fv: *const fn (GLint, GLsizei, GLboolean, [*]const GLfloat
 pub var UniformMatrix3fv: *const fn (GLint, GLsizei, GLboolean, [*]const GLfloat) callconv(.c) void = undefined;
 pub var UniformMatrix4fv: *const fn (GLint, GLsizei, GLboolean, [*]const GLfloat) callconv(.c) void = undefined;
 
+// GLES3.0 2.12.6.5 Uniform Buffer Object Bindings
+pub var UniformBlockBinding: *const fn (program_ref_t, GLuint, GLuint) callconv(.c) void = undefined;
+
 // GLES3.0 4.2.3 Clearing the Buffers
 pub const clear_mask_t = packed struct(GLbitfield) {
     v: GLbitfield,
@@ -247,3 +256,86 @@ pub var Clear: *const fn (clear_mask_t) callconv(.c) void = undefined;
 pub var ClearColor: *const fn (GLfloat, GLfloat, GLfloat, GLfloat) callconv(.c) void = undefined;
 pub var ClearDepthf: *const fn (GLfloat) callconv(.c) void = undefined;
 pub var ClearStencil: *const fn (GLint) callconv(.c) void = undefined;
+
+// GLES3.0 6.1.12 Shader and Program Queries
+pub const shader_iv_pname_t = enum(GLenum) {
+    shader_type = C.GL_SHADER_TYPE,
+    compile_status = C.GL_COMPILE_STATUS,
+    info_log_length = C.GL_INFO_LOG_LENGTH,
+    shader_source_length = C.GL_SHADER_SOURCE_LENGTH,
+
+    pub fn result_type(comptime self: @This()) type {
+        return switch (self) {
+            .shader_type => shader_type_t,
+            .compile_status => GLboolean_int,
+            .info_log_length, .shader_source_length => GLint,
+        };
+    }
+};
+pub var _GetShaderiv: *const fn (shader_ref_t, shader_iv_pname_t, *GLint) callconv(.c) void = undefined;
+pub fn GetShaderiv(shader: shader_ref_t, comptime pname: shader_iv_pname_t, result: *pname.result_type()) void {
+    _GetShaderiv(shader, pname, @ptrCast(result));
+}
+// helper function
+pub fn GetShaderi(shader: shader_ref_t, comptime pname: shader_iv_pname_t) pname.result_type() {
+    var result: GLint = undefined;
+    _GetShaderiv(shader, pname, &result);
+    return @as(*pname.result_type(), @ptrCast(&result)).*;
+}
+
+pub const transform_feedback_buffer_mode_t = enum(GLenum) {
+    separate_attribs = C.GL_SEPARATE_ATTRIBS,
+    interleaved_attribs = C.GL_INTERLEAVED_ATTRIBS,
+};
+pub const program_iv_pname_t = enum(GLenum) {
+    delete_status = C.GL_DELETE_STATUS,
+    link_status = C.GL_LINK_STATUS,
+    validate_status = C.GL_VALIDATE_STATUS,
+    info_log_length = C.GL_INFO_LOG_LENGTH,
+    attached_shaders = C.GL_ATTACHED_SHADERS,
+    active_attributes = C.GL_ACTIVE_ATTRIBUTES,
+    active_attribute_max_length = C.GL_ACTIVE_ATTRIBUTE_MAX_LENGTH,
+    active_uniforms = C.GL_ACTIVE_UNIFORMS,
+    active_uniform_max_length = C.GL_ACTIVE_UNIFORM_MAX_LENGTH,
+    transform_feedback_buffer_mode = C.GL_TRANSFORM_FEEDBACK_BUFFER_MODE,
+    transform_feedback_varyings = C.GL_TRANSFORM_FEEDBACK_VARYINGS,
+    transform_feedback_varying_max_length = C.GL_TRANSFORM_FEEDBACK_VARYING_MAX_LENGTH,
+    active_uniform_blocks = C.GL_ACTIVE_UNIFORM_BLOCKS,
+    active_uniform_block_max_name_length = C.GL_ACTIVE_UNIFORM_BLOCK_MAX_NAME_LENGTH,
+    program_binary_retrievable_hint = C.GL_PROGRAM_BINARY_RETRIEVABLE_HINT,
+
+    pub fn result_type(comptime self: @This()) type {
+        return switch (self) {
+            // Enums
+            .transform_feedback_buffer_mode => transform_feedback_buffer_mode_t,
+            // Booleans
+            .delete_status,
+            .link_status,
+            .validate_status,
+            .program_binary_retrievable_hint,
+            => GLboolean_int,
+            // Integers
+            .info_log_length,
+            .attached_shaders,
+            .active_attributes,
+            .active_attribute_max_length,
+            .active_uniforms,
+            .active_uniform_max_length,
+            .transform_feedback_varyings,
+            .transform_feedback_varying_max_length,
+            .active_uniform_blocks,
+            .active_uniform_block_max_name_length,
+            => GLint,
+        };
+    }
+};
+pub var _GetProgramiv: *const fn (program_ref_t, program_iv_pname_t, *GLint) callconv(.c) void = undefined;
+pub fn GetProgramiv(program: program_ref_t, comptime pname: program_iv_pname_t, result: *pname.result_type()) void {
+    _GetProgramiv(program, pname, @ptrCast(result));
+}
+// helper function
+pub fn GetProgrami(program: program_ref_t, comptime pname: program_iv_pname_t) pname.result_type() {
+    var result: GLint = undefined;
+    _GetProgramiv(program, pname, &result);
+    return @as(*pname.result_type(), @ptrCast(&result)).*;
+}

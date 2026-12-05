@@ -38,7 +38,13 @@ pub fn main(init: std.process.Init) !u8 {
 
 var sprog_test: GL.program_ref_t = .none;
 var vbo_main: GL.buffer_ref_t = .none;
-const va_main = [_](extern struct { v: [3]f32, c: [3]f32 }){
+// std140 layout required so it can be repurposed as a UBO
+const va_main = [_](extern struct {
+    v: [3]f32,
+    vpad: [1]f32 = @splat(0.0),
+    c: [3]f32,
+    cpad: [1]f32 = @splat(0.0),
+}){
     .{ .v = .{ -0.7, -0.5, 0.0 }, .c = .{ 0.0, 1.0, 0.0 } },
     .{ .v = .{ 0.7, -0.5, 0.0 }, .c = .{ 1.0, 0.0, 0.0 } },
     .{ .v = .{ 0.0, 0.8, 0.0 }, .c = .{ 0.0, 0.0, 1.0 } },
@@ -228,14 +234,14 @@ fn compile_shader_program(options: struct {
     }, null);
     if (GL.GetError() != .none) return error.FailedEarly;
     GL.CompileShader(shader_v);
-    if (GL.GetError() != .none) return error.FailedVertexShader;
+    if (GL.GetShaderi(shader_v, .compile_status) == .FALSE) return error.FailedVertexShader;
     GL.CompileShader(shader_f);
-    if (GL.GetError() != .none) return error.FailedFragmentShader;
+    if (GL.GetShaderi(shader_f, .compile_status) == .FALSE) return error.FailedFragmentShader;
     GL.AttachShader(program, shader_v);
     GL.AttachShader(program, shader_f);
     if (GL.GetError() != .none) return error.FailedAttach;
     GL.LinkProgram(program);
-    if (GL.GetError() != .none) return error.FailedLink;
+    if (GL.GetProgrami(program, .link_status) == .FALSE) return error.FailedLink;
     GL.UseProgram(program);
     if (GL.GetError() != .none) return error.FailedUse;
     GL.UseProgram(.none);
