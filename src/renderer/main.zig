@@ -144,6 +144,7 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\uniform highp mat4 u_mat_view;
         \\uniform highp mat4 u_mat_model;
         \\uniform highp uint u_tri_count;
+        \\out highp vec2 v_spos;
         \\void main() {
         \\  vec2 full_vmin = vec2(1.0);
         \\  vec2 full_vmax = vec2(-1.0);
@@ -152,7 +153,7 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\    vec2 vmax = vec2(-1.0);
         \\    for (uint vi_offs = 0U; vi_offs < 3U; vi_offs++) {
         \\      uint vi = (3U*ti) + vi_offs;
-        \\      vec4 v = vec4(V[vi_offs].i_std_position, 1.0);
+        \\      vec4 v = vec4(V[vi].i_std_position, 1.0);
         \\      v = u_mat_model * v;
         \\      v = u_mat_view * v;
         \\      v = u_mat_proj * v;
@@ -176,18 +177,59 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\    full_vmax = full_vmin;
         \\  }
         \\  //full_vmin=vec2(-0.1);full_vmax=vec2(0.1);
-        \\  gl_Position = vec4(mix(full_vmin, full_vmax, bvec2((gl_VertexID&1)!=0,(gl_VertexID&2)!=0)), 0.0, 1.0);
+        \\  vec2 spos = mix(full_vmin, full_vmax, bvec2((gl_VertexID&1)!=0,(gl_VertexID&2)!=0));
+        \\  v_spos = spos;
+        \\  gl_Position = vec4(spos, 0.0, 1.0);
         \\  //gl_Position=vec4(1.0);
         \\}
         ,
         .fragment =
+        \\precision highp float;
         \\uniform highp mat4 u_mat_proj;
         \\uniform highp mat4 u_mat_view;
         \\uniform highp mat4 u_mat_model;
         \\uniform highp uint u_tri_count;
+        \\in highp vec2 v_spos;
         \\out lowp vec4 f_color;
         \\void main() {
-        \\  f_color = vec4(1.0, 1.0, 1.0, 1.0);
+        \\  mediump vec4 accum_color = vec4(0.0, 0.0, 0.0, 0.0);
+        \\  for (uint ti = 0U; ti < u_tri_count; ti++) {
+        \\    // Compute values in unison (not guaranteed, maybe I should use transform feedback instead)
+        \\    highp vec4 cv[3];
+        \\    for (uint vi_offs = 0U; vi_offs < 3U; vi_offs++) {
+        \\      uint vi = (3U*ti) + vi_offs;
+        \\      highp vec4 v = vec4(V[vi].i_std_position, 1.0);
+        \\      v = u_mat_model * v;
+        \\      v = u_mat_view * v;
+        \\      v = u_mat_proj * v;
+        \\      if (abs(v.w) < 0.00001) {
+        \\        v.w = 0.00001;
+        \\      }
+        \\      v.xyz /= v.w;
+        \\      cv[vi_offs] = v;
+        \\    }
+        \\    // Now compute different values per fragment
+        \\    // Compute barycentric coordinates
+        \\    vec2 v0 = v_spos - cv[0].xy;
+        \\    vec2 dv1 = cv[1].xy - cv[0].xy;
+        \\    vec2 dv2 = cv[2].xy - cv[0].xy;
+        \\    mat2 idv = inverse(mat2(dv1, dv2));
+        \\    vec2 b2 = idv * v0;
+        \\    vec3 b = vec3(1.0-b2.x-b2.y, b2.x, b2.y);
+        \\    // Clip if out of range
+        \\    if (any(lessThan(b, vec3(0.0)))) continue;
+        \\    // Perspective correction
+        \\    // FIXME: ... this is a weird rasteriser, not a scene tracer.
+        \\    // Building a grid for now so I can see the affine distortion...
+        \\    b.yz=mod(b.yz*8.0,1.0);b.x=1.0-b.y-b.z;
+        \\    mat3 cm = mat3(
+        \\      V[(3U*ti)+0U].i_color,
+        \\      V[(3U*ti)+1U].i_color,
+        \\      V[(3U*ti)+2U].i_color);
+        \\    accum_color = vec4(cm * b, 1.0);
+        \\  }
+        \\  if (accum_color.a < 1.0/256.0) discard;
+        \\  f_color = accum_color;
         \\}
         ,
     });
