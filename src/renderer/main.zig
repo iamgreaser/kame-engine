@@ -210,23 +210,20 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\    }
         \\    // Now compute different values per fragment
         \\    // Compute barycentric coordinates
-        \\    vec2 v0 = v_spos - cv[0].xy;
-        \\    vec2 dv1 = cv[1].xy - cv[0].xy;
-        \\    vec2 dv2 = cv[2].xy - cv[0].xy;
-        \\    mat2 idv = inverse(mat2(dv1, dv2));
-        \\    vec2 b2 = idv * v0;
-        \\    vec3 b = vec3(1.0-b2.x-b2.y, b2.x, b2.y);
+        \\    mat3 idv = inverse(mat3(cv[0].xyz, cv[1].xyz, cv[2].xyz));
+        \\    vec3 b = idv * vec3(v_spos, 1.0);
         \\    // Clip if out of range
         \\    if (any(lessThan(b, vec3(0.0)))) continue;
         \\    // Perspective correction
         \\    // FIXME: ... this is a weird rasteriser, not a scene tracer.
         \\    // Building a grid for now so I can see the affine distortion...
-        \\    b.yz=mod(b.yz*8.0,1.0);b.x=1.0-b.y-b.z;
+        \\    //b.yz=mod(b.yz*8.0,1.0);b.x=1.0-b.y-b.z;
         \\    mat3 cm = mat3(
         \\      V[(3U*ti)+0U].i_color,
         \\      V[(3U*ti)+1U].i_color,
         \\      V[(3U*ti)+2U].i_color);
         \\    accum_color = vec4(cm * b, 1.0);
+        \\    //accum_color=vec4(vec3(dot(b,vec3(0.5))),1.0);
         \\  }
         \\  if (accum_color.a < 1.0/256.0) discard;
         \\  f_color = accum_color;
