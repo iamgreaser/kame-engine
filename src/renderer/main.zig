@@ -253,7 +253,7 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\  if (used_color.a < 1.0/256.0) discard;
         \\  f_color = used_color;
         \\  // FIXME: This depth calculation is borked, not sure how
-        \\  vec2 depth_fraction = (u_mat_proj * vec4(v_spos, -used_time/length(v_dir), 1.0)).zw;
+        \\  vec2 depth_fraction = (u_mat_proj * vec4(0.0, 0.0, -used_time/length(v_dir), 1.0)).zw;
         \\  gl_FragDepth = depth_fraction[0] / depth_fraction[1];
         \\}
         ,
