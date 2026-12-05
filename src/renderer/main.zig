@@ -37,6 +37,7 @@ pub fn main(init: std.process.Init) !u8 {
 }
 
 var sprog_test: GL.program_ref_t = .none;
+var sprog_test_rt: GL.program_ref_t = .none;
 var vbo_main: GL.buffer_ref_t = .none;
 // std140 layout required so it can be repurposed as a UBO
 const va_main = [_](extern struct {
@@ -50,6 +51,7 @@ const va_main = [_](extern struct {
     .{ .v = .{ 0.0, 0.8, 0.0 }, .c = .{ 0.0, 0.0, 1.0 } },
 };
 var vao_main: GL.vao_ref_t = .none;
+var vao_empty: GL.vao_ref_t = .none;
 
 //const znear = 3.96; // 2cm - TODO: Use this once I've found out how to get the depth range to behave
 const znear = 0.02; // 2cm
@@ -125,7 +127,42 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
     });
     errdefer GL.DeleteProgram(sprog_test);
 
-    // Set up VBOs
+    sprog_test_rt = try compile_shader_program(.{
+        .common =
+        \\#version 300 es
+        \\#define vertex_max_count 256
+        \\struct vertex_t {
+        \\  highp vec3 i_std_position;
+        \\  highp vec3 i_color;
+        \\};
+        \\uniform vertex_data {
+        \\  vertex_t V[vertex_max_count];
+        \\};
+        ,
+        .vertex =
+        \\uniform highp mat4 u_mat_proj;
+        \\uniform highp mat4 u_mat_view;
+        \\uniform highp mat4 u_mat_model;
+        \\out lowp vec4 v_color;
+        \\void main() {
+        \\  vec4 v = vec4(V[gl_VertexID].i_std_position, 1.0);
+        \\  v = u_mat_model * v;
+        \\  v = u_mat_view * v;
+        \\  gl_Position = u_mat_proj * v;
+        \\  v_color = vec4(V[gl_VertexID].i_color, 1.0);
+        \\}
+        ,
+        .fragment =
+        \\in lowp vec4 v_color;
+        \\out lowp vec4 f_color;
+        \\void main() {
+        \\  f_color = v_color;
+        \\}
+        ,
+    });
+    errdefer GL.DeleteProgram(sprog_test_rt);
+
+    // Set up VBOs (actually used as a UBO)
     var vbos: [1]GL.buffer_ref_t = @splat(.none);
     GL.GenBuffers(@intCast(vbos.len), &vbos);
     errdefer GL.DeleteBuffers(@intCast(vbos.len), &vbos);
@@ -137,10 +174,11 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
     }
 
     // Set up VAOs
-    var vaos: [1]GL.vao_ref_t = @splat(.none);
+    var vaos: [2]GL.vao_ref_t = @splat(.none);
     GL.GenVertexArrays(@intCast(vaos.len), &vaos);
     errdefer GL.DeleteVertexArrays(@intCast(vaos.len), &vaos);
     vao_main = vaos[0];
+    vao_empty = vaos[0];
     {
         GL.BindVertexArray(vao_main);
         defer GL.BindVertexArray(.none);
@@ -167,15 +205,34 @@ pub fn app_tick(app: *@This()) !?u8 {
     GL.ClearColor(0.5, 0.0, 0.3, 0.0);
     GL.Clear(.mask(&.{ .color, .depth, .stencil }));
     {
-        GL.UseProgram(sprog_test);
-        defer GL.UseProgram(.none);
-        GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test, "u_mat_proj")), 1, .FALSE, @ptrCast(&mat_proj));
-        GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test, "u_mat_view")), 1, .FALSE, @ptrCast(&mat_view));
-        GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test, "u_mat_model")), 1, .FALSE, @ptrCast(&mat_model));
-        GL.Uniform1f(@intCast(GL.GetUniformLocation(sprog_test, "u_ang_rot_z")), ang_rot_z);
-        GL.BindVertexArray(vao_main);
-        defer GL.BindVertexArray(.none);
-        GL.DrawArrays(.triangles, 0, @intCast(va_main.len));
+        if (false) {
+            // Standard version
+            GL.UseProgram(sprog_test);
+            defer GL.UseProgram(.none);
+            GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test, "u_mat_proj")), 1, .FALSE, @ptrCast(&mat_proj));
+            GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test, "u_mat_view")), 1, .FALSE, @ptrCast(&mat_view));
+            GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test, "u_mat_model")), 1, .FALSE, @ptrCast(&mat_model));
+            GL.Uniform1f(@intCast(GL.GetUniformLocation(sprog_test, "u_ang_rot_z")), ang_rot_z);
+
+            GL.BindVertexArray(vao_main);
+            defer GL.BindVertexArray(.none);
+            GL.DrawArrays(.triangles, 0, @intCast(va_main.len));
+        } else {
+            // UBO version
+            GL.UseProgram(sprog_test_rt);
+            defer GL.UseProgram(.none);
+            GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_mat_proj")), 1, .FALSE, @ptrCast(&mat_proj));
+            GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_mat_view")), 1, .FALSE, @ptrCast(&mat_view));
+            GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_mat_model")), 1, .FALSE, @ptrCast(&mat_model));
+            GL.Uniform1f(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_ang_rot_z")), ang_rot_z);
+
+            GL.BindVertexArray(vao_empty);
+            defer GL.BindVertexArray(.none);
+            GL.BindBufferBase(.uniform, 0, vbo_main);
+            defer GL.BindBufferBase(.uniform, 0, .none);
+            GL.UniformBlockBinding(sprog_test_rt, GL.GetUniformBlockIndex(sprog_test_rt, "vertex_data"), 0);
+            GL.DrawArrays(.triangles, 0, @intCast(va_main.len));
+        }
     }
     try app.sdl.send_frame();
     if (GL.GetError() != .none) return error.FailedAtEnd;
