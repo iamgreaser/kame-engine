@@ -38,7 +38,7 @@ pub fn main(init: std.process.Init) !u8 {
 
 var sprog_test: GL.program_ref_t = .none;
 var vbo_main: GL.buffer_ref_t = .none;
-const va_main = [_](struct { v: [3]f32, c: [3]f32 }){
+const va_main = [_](extern struct { v: [3]f32, c: [3]f32 }){
     .{ .v = .{ -0.7, -0.5, 0.0 }, .c = .{ 0.0, 1.0, 0.0 } },
     .{ .v = .{ 0.7, -0.5, 0.0 }, .c = .{ 1.0, 0.0, 0.0 } },
     .{ .v = .{ 0.0, 0.8, 0.0 }, .c = .{ 0.0, 0.0, 1.0 } },
@@ -82,49 +82,42 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
     try GL.init_wrapper();
 
     // Compile and link a shader program
-    const sprog_test_v = GL.CreateShader(.vertex);
-    errdefer GL.DeleteShader(sprog_test_v);
-    const sprog_test_f = GL.CreateShader(.fragment);
-    errdefer GL.DeleteShader(sprog_test_f);
-    sprog_test = GL.CreateProgram();
-    errdefer GL.DeleteProgram(sprog_test);
-    GL.ShaderSource(sprog_test_v, 1, &.{
+    sprog_test = try compile_shader_program(.{
+        .common =
         \\#version 300 es
-        \\in vec4 i_std_position;
+        \\#define vertex_max_count 256
+        \\struct vertex_t {
+        \\  highp vec3 i_std_position;
+        \\  highp vec3 i_color;
+        \\};
+        \\uniform vertex_data {
+        \\  vertex_t vertices[vertex_max_count];
+        \\};
+        ,
+        .vertex =
+        \\in vec3 i_std_position;
         \\in vec3 i_color;
         \\uniform highp mat4 u_mat_proj;
         \\uniform highp mat4 u_mat_view;
         \\uniform highp mat4 u_mat_model;
         \\out lowp vec4 v_color;
         \\void main() {
-        \\  vec4 v = i_std_position;
+        \\  vec4 v = vec4(i_std_position, 1.0);
         \\  v = u_mat_model * v;
         \\  v = u_mat_view * v;
         \\  gl_Position = u_mat_proj * v;
         \\  v_color = vec4(i_color, 1.0);
         \\}
-    }, null);
-    GL.ShaderSource(sprog_test_f, 1, &.{
-        \\#version 300 es
+        ,
+        .fragment =
         \\in lowp vec4 v_color;
         \\out lowp vec4 f_color;
         \\void main() {
         \\  f_color = v_color;
         \\}
-    }, null);
-    if (GL.GetError() != .none) return error.FailedEarly;
-    GL.CompileShader(sprog_test_v);
-    if (GL.GetError() != .none) return error.FailedVertexShader;
-    GL.CompileShader(sprog_test_f);
-    if (GL.GetError() != .none) return error.FailedFragmentShader;
-    GL.AttachShader(sprog_test, sprog_test_v);
-    GL.AttachShader(sprog_test, sprog_test_f);
-    if (GL.GetError() != .none) return error.FailedAttach;
-    GL.LinkProgram(sprog_test);
-    if (GL.GetError() != .none) return error.FailedLink;
-    GL.UseProgram(sprog_test);
-    if (GL.GetError() != .none) return error.FailedUse;
-    GL.UseProgram(.none);
+        ,
+    });
+    errdefer GL.DeleteProgram(sprog_test);
 
     // Set up VBOs
     var vbos: [1]GL.buffer_ref_t = @splat(.none);
@@ -212,4 +205,39 @@ pub fn app_tick(app: *@This()) !?u8 {
     // Keep going!
     try app.io.sleep(.fromMicroseconds(1_000_000 / 60), .awake);
     return null;
+}
+
+fn compile_shader_program(options: struct {
+    common: [:0]const u8,
+    vertex: [:0]const u8,
+    fragment: [:0]const u8,
+}) !GL.program_ref_t {
+    const shader_v = GL.CreateShader(.vertex);
+    errdefer GL.DeleteShader(shader_v);
+    const shader_f = GL.CreateShader(.fragment);
+    errdefer GL.DeleteShader(shader_f);
+    const program = GL.CreateProgram();
+    errdefer GL.DeleteProgram(program);
+    GL.ShaderSource(shader_v, 2, &.{
+        options.common,
+        options.vertex,
+    }, null);
+    GL.ShaderSource(shader_f, 2, &.{
+        options.common,
+        options.fragment,
+    }, null);
+    if (GL.GetError() != .none) return error.FailedEarly;
+    GL.CompileShader(shader_v);
+    if (GL.GetError() != .none) return error.FailedVertexShader;
+    GL.CompileShader(shader_f);
+    if (GL.GetError() != .none) return error.FailedFragmentShader;
+    GL.AttachShader(program, shader_v);
+    GL.AttachShader(program, shader_f);
+    if (GL.GetError() != .none) return error.FailedAttach;
+    GL.LinkProgram(program);
+    if (GL.GetError() != .none) return error.FailedLink;
+    GL.UseProgram(program);
+    if (GL.GetError() != .none) return error.FailedUse;
+    GL.UseProgram(.none);
+    return program;
 }
