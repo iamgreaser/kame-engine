@@ -15,7 +15,7 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    const mod = b.addModule("kade", .{
+    const mod = b.addModule("kame", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
     });
@@ -25,11 +25,11 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "kade", .module = mod },
+            .{ .name = "kame", .module = mod },
         },
     });
     const exe = b.addExecutable(.{
-        .name = "kade",
+        .name = "kame",
         .root_module = exe_mod,
     });
     b.installArtifact(exe);
@@ -54,16 +54,16 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .imports = if (comptime std.mem.eql(u8, mod_name, "renderer"))
                 &.{
-                    .{ .name = "kade", .module = mod },
+                    .{ .name = "kame", .module = mod },
                     .{ .name = "C", .module = c_libs.mod },
                 }
             else
                 &.{
-                    .{ .name = "kade", .module = mod },
+                    .{ .name = "kame", .module = mod },
                 },
         });
         const child_exe = b.addExecutable(.{
-            .name = "kade-" ++ mod_name,
+            .name = "kame-" ++ mod_name,
             .root_module = child_mod,
         });
         b.installArtifact(child_exe);

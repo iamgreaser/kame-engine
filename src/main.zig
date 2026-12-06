@@ -4,7 +4,7 @@ const std = @import("std");
 const log = std.log.scoped(.supervisor);
 const Io = std.Io;
 
-const kade = @import("kade");
+const kame = @import("kame");
 
 pub const exit_status_t = enum(u8) {
     ok,
@@ -30,10 +30,10 @@ const task_specs = [_]task_spec_t{
     .{
         .id = "renderer",
         .argv = &.{
-            kade.path(&.{ ".", "zig-out", "bin", "kade-renderer" }),
+            kame.path(&.{ ".", "zig-out", "bin", "kame-renderer" }),
         },
     },
-    .{ .id = "session", .argv = &.{kade.path(&.{ ".", "zig-out", "bin", "kade-session" })} },
+    .{ .id = "session", .argv = &.{kame.path(&.{ ".", "zig-out", "bin", "kame-session" })} },
 };
 
 // Just in case a child thread somehow escapes, we define this globally.
@@ -138,11 +138,11 @@ pub const task_spec_t = struct {
     }
 };
 test task_spec_t {
-    const PSEP = kade.PSEP;
+    const PSEP = kame.PSEP;
     const spec: task_spec_t = .{
         .id = "example",
         .argv = &.{
-            kade.path(&.{ ".", "zig-out", "bin", "example-program" }),
+            kame.path(&.{ ".", "zig-out", "bin", "example-program" }),
             "--example",
             "12345",
         },
@@ -252,8 +252,8 @@ pub const supervised_task_t = struct {
             const view = try proto_reader.peek(sz);
             defer proto_reader.discardAll(sz) catch unreachable;
             var reader = Io.Reader.fixed(view);
-            var msg: kade.msg_to_supervisor_t = undefined;
-            try kade.read_any(&reader, @TypeOf(msg), true, &msg);
+            var msg: kame.msg_to_supervisor_t = undefined;
+            try kame.read_any(&reader, @TypeOf(msg), true, &msg);
 
             // Process message
             log.debug("msg {any}", .{msg});

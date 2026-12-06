@@ -1,5 +1,4 @@
-//! KADE: Kick-Arse Dev(elopment) Environment
-//! a supervision and messaging setup for fast code reloading
+//! KAME: Kick-Arse Metaverse Environment
 
 const std = @import("std");
 const Io = std.Io;

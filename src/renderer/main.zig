@@ -4,7 +4,7 @@ const std = @import("std");
 const log = std.log.scoped(.renderer);
 const Io = std.Io;
 
-const kade = @import("kade");
+const kame = @import("kame");
 
 const C = @import("C");
 const GL = @import("GL.zig");
@@ -23,7 +23,7 @@ sdl: sdl_state_t,
 // Interface
 //
 var app_data: @This() = undefined;
-var app_interface: kade.supervised_app_t(.{
+var app_interface: kame.supervised_app_t(.{
     .type_id = .renderer,
     .app_t = @This(),
     // TODO: Protocols!

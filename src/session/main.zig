@@ -4,7 +4,7 @@ const std = @import("std");
 const log = std.log.scoped(.session);
 const Io = std.Io;
 
-const kade = @import("kade");
+const kame = @import("kame");
 
 //
 // Variables
@@ -15,7 +15,7 @@ io: Io,
 // Interface
 //
 var app_data: @This() = undefined;
-var app_interface: kade.supervised_app_t(.{
+var app_interface: kame.supervised_app_t(.{
     .type_id = .session,
     .app_t = @This(),
     // TODO: Protocols!
