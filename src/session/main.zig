@@ -1,4 +1,4 @@
-//! Supervised child task test for KADE.
+//! Storage and logic for a single session.
 
 const std = @import("std");
 const log = std.log.scoped(.session);
@@ -16,7 +16,11 @@ io: Io,
 //
 var app_data: @This() = undefined;
 var app_interface: kade.supervised_app_t(.{
+    .type_id = .session,
     .app_t = @This(),
+    // TODO: Protocols!
+    .msg_from_client_t = struct {},
+    .msg_to_client_t = struct {},
 }) = .{
     .app = &app_data,
     .vtable = &.{

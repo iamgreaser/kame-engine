@@ -2,7 +2,6 @@
 //! a supervision and messaging setup for fast code reloading
 
 const std = @import("std");
-const log = std.log.scoped(.kade);
 const Io = std.Io;
 
 //
@@ -88,7 +87,6 @@ pub fn write_msg_and_flush(writer: *Io.Writer, comptime T: type, v: *const T) !v
     writer.advance(2 + msg_len);
     // No, really, ship it!
     try writer.flush();
-    //log.debug("sent {d} bytes", .{2 + msg_len});
 }
 
 //
@@ -115,10 +113,14 @@ test path {
 // Application
 //
 pub const supervised_app_options_t = struct {
+    type_id: @EnumLiteral(),
     app_t: type,
+    msg_from_client_t: type,
+    msg_to_client_t: type,
 };
 pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
     return struct {
+        pub const app_log = std.log.scoped(options.type_id);
         pub const vtable_t = struct {
             app_init: *const fn (app: *options.app_t, init: std.process.Init) anyerror!void,
             app_deinit: *const fn (app: *options.app_t) void,
@@ -128,17 +130,63 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
         app: *options.app_t,
         vtable: *const vtable_t,
         stdin_dead: std.atomic.Value(bool) = .init(false),
+        allocator: std.mem.Allocator = undefined, // will be filled in in .run()
+
+        event_bus_queue_backing: [32]event_t = undefined,
+        event_bus_queue: Io.Queue(event_t) = undefined, // will be filled in in run()
+
+        server: ?Io.net.Server = null,
+        client_next_id: u64 = 1,
+        clients_array_mutex: Io.Mutex = .init,
+        clients: std.ArrayList(*client_t) = .empty,
+
+        const event_t = union(enum) {
+            server_thread_dead: void,
+            client_stopped: *client_t,
+        };
+
+        const client_t = struct {
+            id: u64,
+            stream: Io.net.Stream,
+            thread: ?Io.Future(anyerror!void),
+        };
 
         pub fn run(sa: *Self, init_data: std.process.Init) !u8 {
             const io = init_data.io;
 
-            log.info("KADE child process starting", .{});
-            defer log.info("KADE child process stopped.", .{});
+            app_log.info("Child process starting", .{});
+            defer app_log.info("Child process stopped.", .{});
+
+            // Set some fields before we start
+            sa.allocator = init_data.gpa;
 
             try sa.vtable.app_init(sa.app, init_data);
             defer sa.vtable.app_deinit(sa.app);
 
-            log.info("KADE child process announcing ready", .{});
+            // Set up event bus
+            sa.event_bus_queue = .init(&sa.event_bus_queue_backing);
+            defer sa.event_bus_queue.close(io);
+            var event_bus_thread = try io.concurrent(
+                task_event_bus,
+                .{ sa, io },
+            );
+            defer event_bus_thread.cancel(io);
+
+            // Set up server port and allocator
+            sa.server = try (try Io.net.IpAddress.parse("127.0.0.1", 0)).listen(io, .{});
+            defer if (sa.server) |*server| {
+                defer sa.server = null;
+                server.deinit(io);
+            };
+            var server_accept_thread = try io.concurrent(
+                task_server_accept,
+                .{ sa, &sa.server.?, io },
+            );
+            defer server_accept_thread.cancel(io) catch |e| {
+                app_log.err("error reported from server thread: {}", .{e});
+            };
+
+            app_log.info("Child process announcing ready", .{});
 
             const stdout_file = Io.File.stdout();
             var stdout_writer_buf: [2 + 0xFFFF]u8 = undefined;
@@ -147,13 +195,20 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
 
             // Announce ready!
             try write_msg_and_flush(stdout_writer, msg_to_supervisor_t, &.{
-                .ready = .{ .tcp_server_port = 0, .type_id = "renderer" },
+                .ready = .{
+                    .tcp_server_port = sa.server.?.socket.address.getPort(),
+                    .type_id = @tagName(options.type_id),
+                },
             });
 
-            log.info("KADE child process ready", .{});
+            app_log.info("Child process ready", .{});
 
             var stdin_fut = try io.concurrent(task_stdin, .{ sa, io });
-            defer _ = stdin_fut.cancel(io) catch {};
+            defer _ = stdin_fut.cancel(io) catch |e| {
+                if (e != error.ReadFailed and e != error.EndOfStream) {
+                    app_log.err("error reported from stdin thread: {}", .{e});
+                }
+            };
             while (!sa.stdin_dead.load(.acquire)) {
                 if (try sa.vtable.app_tick(sa.app)) |return_code| {
                     return return_code;
@@ -163,10 +218,143 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
             return 0;
         }
 
+        fn task_event_bus(sa: *Self, io: Io) void {
+            while (true) {
+                const ev = sa.event_bus_queue.getOne(io) catch return;
+                switch (ev) {
+                    inline else => |_, ct_tag| app_log.debug("ev bus msg {}", .{ct_tag}),
+                }
+
+                switch (ev) {
+                    // If there's no server thread... stop the event bus here.
+                    .server_thread_dead => return,
+
+                    // Clients need cleaning up.
+                    .client_stopped => |client| {
+                        // Remove it from the clients list.
+                        lock_scope: {
+                            sa.clients_array_mutex.lock(io) catch break :lock_scope;
+                            defer sa.clients_array_mutex.unlock(io);
+
+                            var di: usize = 0;
+                            for (sa.clients.items) |cl| {
+                                if (cl.id != client.id) {
+                                    sa.clients.items[di] = cl;
+                                    di += 1;
+                                }
+                            }
+                            app_log.debug("reap list {d} -> {d}", .{ sa.clients.items.len, di });
+                            sa.clients.shrinkRetainingCapacity(di);
+                        }
+
+                        // Reap it.
+                        if (client.thread) |*fut| {
+                            defer client.thread = null;
+                            app_log.debug("reap A {*}", .{fut});
+                            fut.cancel(io) catch |e| {
+                                app_log.err("error reported from child thread: {}", .{e});
+                            };
+                        }
+
+                        // Deallocate it!
+                        sa.allocator.destroy(client);
+                    },
+                }
+            }
+        }
+
+        fn task_server_accept(sa: *Self, server: *Io.net.Server, io: Io) !void {
+            defer sa.event_bus_queue.putOne(io, .server_thread_dead) catch |e| {
+                app_log.err("error when announcing server_thread_dead: {}", .{e});
+            };
+            defer ({
+                sa.clients_array_mutex.lockUncancelable(io);
+                defer sa.clients_array_mutex.unlock(io);
+                for (sa.clients.items) |d| {
+                    // WARNING: The event bus will deallocate the client memory
+                    // If we deallocate it here, we end up crashing on an undetected double-free!
+                    // So let the event bus handle this one.
+                    //defer sa.allocator.destroy(d);
+                    if (d.thread) |*fut| {
+                        defer d.thread = null;
+                        app_log.debug("reap B {*}", .{fut});
+                        fut.cancel(io) catch |e| {
+                            app_log.err("error reported from child thread: {}", .{e});
+                        };
+                    }
+                }
+                // WARNING: You MUST NOT use deinit() here! It invalidates everything! This will cause a segfault if you close the port and you have clients still connected!
+                // If you use clearAndFree(), you get an empty list, and everything is freed up so there's no memory leaks.
+                sa.clients.clearAndFree(sa.allocator);
+            });
+            while (true) {
+                const stream = server.accept(io) catch |e| {
+                    if (e != error.Canceled) {
+                        app_log.err("failed to accept connection: {}", .{e});
+                    }
+                    return;
+                };
+                app_log.info("client connecting: {}", .{stream.socket.address});
+                const id = sa.client_next_id;
+                sa.client_next_id += 1;
+                {
+                    const client = try sa.allocator.create(client_t);
+                    errdefer sa.allocator.destroy(client);
+                    client.* = .{
+                        .id = id,
+                        .stream = stream,
+                        .thread = null,
+                    };
+
+                    try sa.clients_array_mutex.lock(io);
+                    defer sa.clients_array_mutex.unlock(io);
+
+                    // Allocate space
+                    try sa.clients.ensureUnusedCapacity(sa.allocator, 1);
+
+                    // Now spawn the thread
+                    client.thread = try io.concurrent(
+                        task_client_recv,
+                        .{ sa, client, io },
+                    );
+                    errdefer client.thread.cancel(io) catch |e| {
+                        app_log.err("error reported from child thread: {}", .{e});
+                    };
+
+                    // OK, now we can safely add it...
+                    sa.clients.appendAssumeCapacity(client);
+                }
+                app_log.info("client connected: {}", .{stream.socket.address});
+            }
+        }
+
+        fn task_client_recv(sa: *Self, client: *client_t, io: Io) anyerror!void {
+            app_log.info("client starting", .{});
+            defer app_log.info("client stopping", .{});
+            defer sa.event_bus_queue.putOne(io, .{ .client_stopped = client }) catch |e| {
+                app_log.err("error when announcing client_stopped for {*}: {}", .{ client, e });
+            };
+            defer client.stream.close(io);
+
+            // Receive messages somehow!
+            var proto_reader_buf: [2 + 0xFFFF]u8 = undefined;
+            var proto_reader_obj = client.stream.reader(io, &proto_reader_buf);
+            const proto_reader = &proto_reader_obj.interface;
+            while (true) {
+                const sz = try proto_reader.takeInt(u16, .little);
+                const rawmsg = try proto_reader.peek(sz);
+                defer proto_reader.discardAll(rawmsg.len) catch unreachable;
+                var msg_reader = Io.Reader.fixed(rawmsg);
+                var msg: options.msg_from_client_t = undefined;
+                try read_any(&msg_reader, @TypeOf(msg), true, &msg);
+                app_log.debug("msg: {any}", .{msg});
+            }
+        }
+
         fn task_stdin(sa: *Self, io: Io) !void {
-            defer log.info("stdin task stopped", .{});
+            defer app_log.info("stdin task stopped", .{});
             defer sa.stdin_dead.store(true, .release);
-            defer log.info("stdin task signalling stop", .{});
+            defer app_log.info("stdin task signalling stop", .{});
             const stdin_file = Io.File.stdin();
             var stdin_reader_buf: [2 + 0xFFFF]u8 = undefined;
             var stdin_reader_obj = stdin_file.readerStreaming(io, &stdin_reader_buf);
@@ -178,7 +366,7 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
                 var msg_reader = Io.Reader.fixed(rawmsg);
                 var msg: msg_from_supervisor_t = undefined;
                 try read_any(&msg_reader, @TypeOf(msg), true, &msg);
-                log.debug("msg: {any}", .{msg});
+                app_log.debug("msg: {any}", .{msg});
             }
         }
     };

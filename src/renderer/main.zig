@@ -24,7 +24,11 @@ sdl: sdl_state_t,
 //
 var app_data: @This() = undefined;
 var app_interface: kade.supervised_app_t(.{
+    .type_id = .renderer,
     .app_t = @This(),
+    // TODO: Protocols!
+    .msg_from_client_t = struct {},
+    .msg_to_client_t = struct {},
 }) = .{
     .app = &app_data,
     .vtable = &.{

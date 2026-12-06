@@ -1,4 +1,4 @@
-//! KADE supervisor protocol
+//! Supervisor protocol
 
 const std = @import("std");
 const log = std.log.scoped(.protocol_supervisor);

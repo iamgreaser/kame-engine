@@ -1,7 +1,7 @@
-//! KADE task supervisor.
+//! Task supervisor.
 
 const std = @import("std");
-const log = std.log.scoped(.kade_main);
+const log = std.log.scoped(.supervisor);
 const Io = std.Io;
 
 const kade = @import("kade");
@@ -43,8 +43,8 @@ var response_queue: Io.Queue(task_response_t) = undefined;
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
 
-    log.info("KADE starting", .{});
-    defer log.info("KADE stopped.", .{});
+    log.info("Supervisor starting", .{});
+    defer log.info("Supervisor stopped.", .{});
 
     // The main thread waits for messages being sent to this queue.
     response_queue = .init(&response_queue_backing);
