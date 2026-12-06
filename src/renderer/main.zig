@@ -224,7 +224,6 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\void main() {
         \\  const highp float start_used_time = 100.0;
         \\  highp float used_time = start_used_time;
-        \\  highp vec3 used_b;
         \\  uint used_offs;
         \\  bool did_hit = false;
         \\  for (uint ti = 0U; ti < u_tri_count; ti++) {
@@ -232,9 +231,9 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\    highp vec3 cv[3];
         \\    uint ti_offs = 3U*ti;
         \\    // Handle primitive restart
-        \\    //if (I[ti_offs+0U] < 0) continue;
-        \\    //if (I[ti_offs+1U] < 0) continue;
-        \\    //if (I[ti_offs+2U] < 0) continue;
+        \\    if (I[ti_offs+0U] < 0) continue;
+        \\    if (I[ti_offs+1U] < 0) continue;
+        \\    if (I[ti_offs+2U] < 0) continue;
         \\    for (uint vi_offs = 0U; vi_offs < 3U; vi_offs++) {
         \\      uint vi = ti_offs + vi_offs;
         \\      uint ri = uint(I[vi]); // real index
@@ -253,21 +252,11 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\    float hit_time = hit_dist / abs(hit_cosang);
         \\
         \\    vec3 hit_pos = v_origin + (v_dir * hit_time);
-        \\    // Compute barycentric coordinates
-        \\    // u = un-normalised
-        \\    // sorry, this is kinda disgusting
-        \\    vec3 ud1 = cv[1] - cv[0];
-        \\    vec3 ud2 = cv[2] - cv[0];
-        \\    vec3 dh = hit_pos - cv[0];
-        \\    vec3 d1 = ud1 / dot(ud1,ud1);
-        \\    vec3 d2 = ud2 / dot(ud2,ud2);
-        \\    mat2 ibm = inverse(mat2(
-        \\      vec2(dot(d1,ud1),dot(d2,ud1)),
-        \\      vec2(dot(d1,ud2),dot(d2,ud2))));
-        \\    vec2 b2 = ibm * vec2(dot(d1,dh), dot(d2,dh));
-        \\    vec3 b = vec3(1.0-dot(b2,vec2(1.0)), b2);
-        \\    // Clip if out of range
-        \\    if (any(lessThan(b, vec3(0.0)))) continue;
+        \\    // Do cross-product and cull
+        \\    // This is faster than the barycentric crap
+        \\    if (dot(cross(cv[1] - cv[0], hit_pos - cv[0]), plane_base) < 0.0) continue;
+        \\    if (dot(cross(cv[2] - cv[1], hit_pos - cv[1]), plane_base) < 0.0) continue;
+        \\    if (dot(cross(cv[0] - cv[2], hit_pos - cv[2]), plane_base) < 0.0) continue;
         \\
         \\    //
         \\    // CLAIM OUR HIT! (this is a no `continue` zone!)
@@ -275,13 +264,26 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\    did_hit = true;
         \\    used_time = hit_time;
         \\    used_offs = ti_offs;
-        \\    used_b = b;
         \\  }
         \\  if (!did_hit) discard;
-        \\  // Building a grid for now so I can see if this is actually hitting stuff correctly...
-        \\  vec3 b = used_b;
-        \\  //b.yz=mod(b.yz*8.0,1.0);b.x=1.0-b.y-b.z;
-        \\  //b.yz=mod(b.yz,1.0);b.x=1.0-b.y-b.z;
+        \\
+        \\  // Compute barycentric coordinates
+        \\  // u = un-normalised
+        \\  // sorry, this is kinda disgusting
+        \\  vec3 p0 = (u_mat_model * vec4(V[I[used_offs+0U]].i_std_position, 1.0)).xyz;
+        \\  vec3 p1 = (u_mat_model * vec4(V[I[used_offs+1U]].i_std_position, 1.0)).xyz;
+        \\  vec3 p2 = (u_mat_model * vec4(V[I[used_offs+2U]].i_std_position, 1.0)).xyz;
+        \\  vec3 ud1 = p1 - p0;
+        \\  vec3 ud2 = p2 - p0;
+        \\  vec3 hit_pos = v_origin + (v_dir * used_time);
+        \\  vec3 dh = hit_pos - p0;
+        \\  vec3 d1 = ud1 / dot(ud1,ud1);
+        \\  vec3 d2 = ud2 / dot(ud2,ud2);
+        \\  mat2 ibm = inverse(mat2(
+        \\    vec2(dot(d1,ud1),dot(d2,ud1)),
+        \\    vec2(dot(d1,ud2),dot(d2,ud2))));
+        \\  vec2 b2 = ibm * vec2(dot(d1,dh), dot(d2,dh));
+        \\  vec3 b = vec3(1.0-dot(b2,vec2(1.0)), b2);
         \\  mat3 cm = mat3(
         \\    V[I[used_offs+0U]].i_color,
         \\    V[I[used_offs+1U]].i_color,
