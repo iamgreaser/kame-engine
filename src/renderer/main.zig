@@ -222,6 +222,7 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\    float hit_time = hit_dist / hit_cosang;
         \\    if (hit_time < 0.001) continue;
         \\    if (hit_time >= used_time) continue;
+        \\    used_time = hit_time;
         \\    vec3 hit_pos = v_origin + (v_dir * hit_time);
         \\    // Compute barycentric coordinates
         \\    // u = un-normalised
@@ -246,13 +247,13 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\      V[(3U*ti)+1U].i_color,
         \\      V[(3U*ti)+2U].i_color);
         \\    used_color = vec4(cm * b, 1.0);
+        \\    // if (min(b.x, min(b.y, b.z)) <= 0.05) used_color = vec4(vec3(0.0), 1.0); // outline
         \\    //used_color=vec4(vec3(dot(b,vec3(0.5))),1.0);
         \\    //used_color=vec4(vec3(1.0),1.0);
         \\    //used_color=vec4(mod(hit_pos, vec3(1.0)),1.0);
         \\  }
         \\  if (used_color.a < 1.0/256.0) discard;
         \\  f_color = used_color;
-        \\  // FIXME: This depth calculation is borked, not sure how
         \\  vec2 depth_fraction = (u_mat_proj * vec4(0.0, 0.0, -used_time/length(v_dir), 1.0)).zw;
         \\  gl_FragDepth = depth_fraction[0] / depth_fraction[1];
         \\}
