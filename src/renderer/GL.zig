@@ -239,6 +239,25 @@ pub var UniformMatrix4fv: *const fn (GLint, GLsizei, GLboolean, [*]const GLfloat
 // GLES3.0 2.12.6.5 Uniform Buffer Object Bindings
 pub var UniformBlockBinding: *const fn (program_ref_t, GLuint, GLuint) callconv(.c) void = undefined;
 
+// GLES3.0 2.14 Asynchronous Queries
+pub const query_ref_t = packed struct(GLuint) {
+    v: GLuint,
+    pub const none = @This(){ .v = 0 };
+};
+pub var GenQueries: *const fn (GLsizei, [*]query_ref_t) callconv(.c) void = undefined;
+pub var DeleteQueries: *const fn (GLsizei, [*]const query_ref_t) callconv(.c) void = undefined;
+
+pub const query_target_t = enum(GLenum) {
+    // REQUIRES ARB_timer_query
+    // Fun fact, ARB_timer_query used to give me some grief when I was using FreeBSD, as it was literally the only thing preventing me from using OpenGL 3.3, I was stuck on OpenGL 3.2.
+    // Something about it not being supported on the version of the kernel-side driver at the time.
+    // So what I did was I disabled the requirement for the function to exist, and that gave me OpenGL 3.3 (as long as you didn't try to use any timer queries).
+    // Thankfully, it seems nothing really uses it...?
+    time_elapsed = C.GL_TIME_ELAPSED,
+};
+pub var BeginQuery: *const fn (query_target_t, query_ref_t) callconv(.c) void = undefined;
+pub var EndQuery: *const fn (query_target_t) callconv(.c) void = undefined;
+
 // GLES3.0 4.2.3 Clearing the Buffers
 pub const clear_mask_t = packed struct(GLbitfield) {
     v: GLbitfield,
@@ -261,6 +280,25 @@ pub var Clear: *const fn (clear_mask_t) callconv(.c) void = undefined;
 pub var ClearColor: *const fn (GLfloat, GLfloat, GLfloat, GLfloat) callconv(.c) void = undefined;
 pub var ClearDepthf: *const fn (GLfloat) callconv(.c) void = undefined;
 pub var ClearStencil: *const fn (GLint) callconv(.c) void = undefined;
+
+// GLES3.0 6.1.7 Asynchronous Queries
+pub const query_iv_target_t = enum(GLenum) {
+    any_samples_passed = C.GL_ANY_SAMPLES_PASSED,
+    any_samples_passed_conservative = C.GL_ANY_SAMPLES_PASSED_CONSERVATIVE,
+    transform_feedback_primitives_written = C.GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN,
+    // REQUIRES ARB_timer_query
+    time_elapsed = C.GL_TIME_ELAPSED,
+    timestamp = C.GL_TIMESTAMP,
+};
+pub const query_pname_t = enum(GLenum) {
+    current_query = C.GL_CURRENT_QUERY,
+};
+pub var GetQueryiv: *const fn (query_iv_target_t, query_pname_t, *GLint) callconv(.c) void = undefined;
+pub const query_object_pname_t = enum(GLenum) {
+    query_result = C.GL_QUERY_RESULT,
+    query_result_available = C.GL_QUERY_RESULT_AVAILABLE,
+};
+pub var GetQueryObjectuiv: *const fn (query_ref_t, query_object_pname_t, *GLuint) callconv(.c) void = undefined;
 
 // GLES3.0 6.1.12 Shader and Program Queries
 pub const shader_iv_pname_t = enum(GLenum) {

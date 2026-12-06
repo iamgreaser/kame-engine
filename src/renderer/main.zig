@@ -69,6 +69,8 @@ const va_index = [_]i32{
 var vao_main: GL.vao_ref_t = .none;
 var vao_empty: GL.vao_ref_t = .none;
 
+var aq_timer: GL.query_ref_t = .none;
+
 //const znear = 3.96; // 2cm - TODO: Use this once I've found out how to get the depth range to behave
 const znear = 0.02; // 2cm
 const zfar = 200.0; // 200m
@@ -293,7 +295,7 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
     });
     errdefer GL.DeleteProgram(sprog_test_rt);
 
-    // Set up VBOs (actually used as a UBO)
+    // Set up VBOs (actually used as UBOs in the raytracer)
     var vbos: [2]GL.buffer_ref_t = @splat(.none);
     GL.GenBuffers(@intCast(vbos.len), &vbos);
     errdefer GL.DeleteBuffers(@intCast(vbos.len), &vbos);
@@ -330,6 +332,12 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         }
     }
 
+    // Set up query objects
+    var aqs: [1]GL.query_ref_t = @splat(.none);
+    GL.GenQueries(@intCast(aqs.len), &aqs);
+    errdefer GL.DeleteQueries(@intCast(aqs.len), &aqs);
+    aq_timer = aqs[0];
+
     if (GL.GetError() != .none) return error.FailedSetup;
 }
 
@@ -348,6 +356,8 @@ pub fn app_tick(app: *@This()) !?u8 {
     GL.ClearColor(0.5, 0.0, 0.3, 0.0);
     GL.Clear(.mask(&.{ .color, .depth, .stencil }));
     {
+        GL.BeginQuery(.time_elapsed, aq_timer);
+        defer GL.EndQuery(.time_elapsed);
         if (!use_raytracing) {
             // Standard version
             GL.UseProgram(sprog_test);
@@ -391,16 +401,38 @@ pub fn app_tick(app: *@This()) !?u8 {
             GL.BindBufferBase(.uniform, 1, vbo_index);
             defer GL.BindBufferBase(.uniform, 1, .none);
             GL.UniformBlockBinding(sprog_test_rt, GL.GetUniformBlockIndex(sprog_test_rt, "index_data"), 1);
-            GL.DrawArrays(.triangle_strip, 0, 4);
-            {
-                const old_offs_x = mat_model[3][0];
-                const old_offs_y = mat_model[3][1];
-                defer mat_model[3][0] = old_offs_x;
-                defer mat_model[3][1] = old_offs_y;
-                mat_model[3][0] += 0.3;
-                mat_model[3][1] += 0.3;
-                GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_mat_model")), 1, .FALSE, @ptrCast(&mat_model));
+            if (true) {
+                // Do it in one go
                 GL.DrawArrays(.triangle_strip, 0, 4);
+                {
+                    const old_offs_x = mat_model[3][0];
+                    const old_offs_y = mat_model[3][1];
+                    defer mat_model[3][0] = old_offs_x;
+                    defer mat_model[3][1] = old_offs_y;
+                    mat_model[3][0] += 0.3;
+                    mat_model[3][1] += 0.3;
+                    GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_mat_model")), 1, .FALSE, @ptrCast(&mat_model));
+                    GL.DrawArrays(.triangle_strip, 0, 4);
+                }
+            } else {
+                // Trace one triangle at a time
+                GL.Uniform1ui(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_tri_count")), 1);
+                for (0..@divExact(va_index.len, 3)) |ti| {
+                    GL.BindBufferRange(.uniform, 1, vbo_index, @intCast(4 * 3 * ti), 4 * 3);
+                    GL.UniformBlockBinding(sprog_test_rt, GL.GetUniformBlockIndex(sprog_test_rt, "index_data"), 1);
+                    GL.DrawArrays(.triangle_strip, 0, 4);
+                    {
+                        const old_offs_x = mat_model[3][0];
+                        const old_offs_y = mat_model[3][1];
+                        defer mat_model[3][0] = old_offs_x;
+                        defer mat_model[3][1] = old_offs_y;
+                        mat_model[3][0] += 0.3;
+                        mat_model[3][1] += 0.3;
+                        GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_mat_model")), 1, .FALSE, @ptrCast(&mat_model));
+                        GL.DrawArrays(.triangle_strip, 0, 4);
+                    }
+                    GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_mat_model")), 1, .FALSE, @ptrCast(&mat_model));
+                }
             }
         }
     }
@@ -446,6 +478,18 @@ pub fn app_tick(app: *@This()) !?u8 {
 
     // Keep going!
     try app.io.sleep(.fromMicroseconds(1_000_000 / 60), .awake);
+
+    // Sync previous value
+    {
+        var avail: GL.GLuint = C.GL_FALSE;
+        GL.GetQueryObjectuiv(aq_timer, .query_result_available, &avail);
+        if (avail == C.GL_TRUE) {
+            var elapsed: GL.GLuint = 0;
+            GL.GetQueryObjectuiv(aq_timer, .query_result, &elapsed);
+            log.debug("time: {d:>10}", .{elapsed});
+        }
+    }
+
     return null;
 }
 
