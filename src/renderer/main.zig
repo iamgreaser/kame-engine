@@ -222,18 +222,19 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\in highp vec3 v_dir;
         \\out lowp vec4 f_color;
         \\void main() {
-        \\  mediump vec4 used_color = vec4(0.0, 0.0, 0.0, 0.0);
         \\  const highp float start_used_time = 100.0;
         \\  highp float used_time = start_used_time;
+        \\  highp vec3 used_b;
+        \\  uint used_offs;
         \\  bool did_hit = false;
         \\  for (uint ti = 0U; ti < u_tri_count; ti++) {
         \\    // Compute values in unison (not guaranteed, maybe I should use transform feedback instead)
         \\    highp vec3 cv[3];
         \\    uint ti_offs = 3U*ti;
         \\    // Handle primitive restart
-        \\    if (I[ti_offs+0U] < 0) continue;
-        \\    if (I[ti_offs+1U] < 0) continue;
-        \\    if (I[ti_offs+2U] < 0) continue;
+        \\    //if (I[ti_offs+0U] < 0) continue;
+        \\    //if (I[ti_offs+1U] < 0) continue;
+        \\    //if (I[ti_offs+2U] < 0) continue;
         \\    for (uint vi_offs = 0U; vi_offs < 3U; vi_offs++) {
         \\      uint vi = ti_offs + vi_offs;
         \\      uint ri = uint(I[vi]); // real index
@@ -273,21 +274,19 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\    //
         \\    did_hit = true;
         \\    used_time = hit_time;
-        \\    // Building a grid for now so I can see if this is actually hitting stuff correctly...
-        \\    //b.yz=mod(b.yz*8.0,1.0);b.x=1.0-b.y-b.z;
-        \\    //b.yz=mod(b.yz,1.0);b.x=1.0-b.y-b.z;
-        \\    mat3 cm = mat3(
-        \\      V[I[ti_offs+0U]].i_color,
-        \\      V[I[ti_offs+1U]].i_color,
-        \\      V[I[ti_offs+2U]].i_color);
-        \\    used_color = vec4(cm * b, 1.0);
-        \\    // if (min(b.x, min(b.y, b.z)) <= 0.05) used_color = vec4(vec3(0.0), 1.0); // outline
-        \\    //used_color=vec4(vec3(dot(b,vec3(0.5))),1.0);
-        \\    //used_color=vec4(vec3(1.0),1.0);
-        \\    //used_color=vec4(mod(hit_pos, vec3(1.0)),1.0);
+        \\    used_offs = ti_offs;
+        \\    used_b = b;
         \\  }
         \\  if (!did_hit) discard;
-        \\  f_color = used_color;
+        \\  // Building a grid for now so I can see if this is actually hitting stuff correctly...
+        \\  vec3 b = used_b;
+        \\  //b.yz=mod(b.yz*8.0,1.0);b.x=1.0-b.y-b.z;
+        \\  //b.yz=mod(b.yz,1.0);b.x=1.0-b.y-b.z;
+        \\  mat3 cm = mat3(
+        \\    V[I[used_offs+0U]].i_color,
+        \\    V[I[used_offs+1U]].i_color,
+        \\    V[I[used_offs+2U]].i_color);
+        \\  f_color = vec4(cm * b, 1.0);
         \\  vec2 depth_fraction = (u_mat_proj * vec4(0.0, 0.0, -used_time/length(v_dir), 1.0)).zw;
         \\  gl_FragDepth = depth_fraction[0] / depth_fraction[1];
         \\}
