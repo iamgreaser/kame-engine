@@ -201,7 +201,7 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\    full_vmax = full_vmin;
         \\  }
         \\  //full_vmin=vec2(-0.4);full_vmax=vec2(0.4);
-        \\  if(true){full_vmin=vec2(-1.0);full_vmax=vec2(1.0);}
+        \\  if(false){full_vmin=vec2(-1.0);full_vmax=vec2(1.0);}
         \\  vec2 spos = mix(full_vmin, full_vmax, bvec2((gl_VertexID&1)!=0,(gl_VertexID&2)!=0));
         \\  v_spos = spos;
         \\  // This is faster to compute inside the vertex shader.
