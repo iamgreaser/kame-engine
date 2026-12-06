@@ -41,6 +41,7 @@ pub fn main(init: std.process.Init) !u8 {
 var sprog_test: GL.program_ref_t = .none;
 var sprog_test_rt: GL.program_ref_t = .none;
 var vbo_main: GL.buffer_ref_t = .none;
+var vbo_index: GL.buffer_ref_t = .none;
 // std140 layout required so it can be repurposed as a UBO
 const va_main = [_](extern struct {
     v: [3]f32,
@@ -48,9 +49,22 @@ const va_main = [_](extern struct {
     c: [3]f32,
     cpad: [1]f32 = @splat(0.0),
 }){
-    .{ .v = .{ -0.7, -0.5, 0.0 }, .c = .{ 0.0, 1.0, 0.0 } },
-    .{ .v = .{ 0.7, -0.5, 0.0 }, .c = .{ 1.0, 0.0, 0.0 } },
-    .{ .v = .{ 0.0, 0.8, 0.0 }, .c = .{ 0.0, 0.0, 1.0 } },
+    .{ .v = .{ -1.0, -1.0, -1.0 }, .c = .{ 1.0, 0.0, 0.0 } },
+    .{ .v = .{ -1.0, 1.0, -1.0 }, .c = .{ 0.0, 0.0, 1.0 } },
+    .{ .v = .{ 1.0, -1.0, -1.0 }, .c = .{ 0.0, 1.0, 0.0 } },
+    .{ .v = .{ 1.0, 1.0, -1.0 }, .c = .{ 1.0, 0.0, 1.0 } },
+    .{ .v = .{ -1.0, -1.0, 1.0 }, .c = .{ 0.7, 0.3, 0.3 } },
+    .{ .v = .{ -1.0, 1.0, 1.0 }, .c = .{ 0.3, 0.3, 0.7 } },
+    .{ .v = .{ 1.0, -1.0, 1.0 }, .c = .{ 0.3, 0.7, 0.3 } },
+    .{ .v = .{ 1.0, 1.0, 1.0 }, .c = .{ 0.7, 0.3, 0.7 } },
+};
+const va_index = [_]i32{
+    0, 1, 2, 3, 2, 1, // -Z
+    2, 3, 6, 7, 6, 3, // +X
+    4, 6, 5, 7, 5, 6, // +Z
+    4, 5, 0, 1, 0, 5, // -X
+    0, 2, 4, 6, 4, 2, // +Y
+    1, 5, 3, 7, 3, 5, // +Y
 };
 var vao_main: GL.vao_ref_t = .none;
 var vao_empty: GL.vao_ref_t = .none;
@@ -69,7 +83,7 @@ var mat_view = [4][4]f32{
     .{ 1.0, 0.0, 0.0, 0.0 },
     .{ 0.0, 1.0, 0.0, 0.0 },
     .{ 0.0, 0.0, 1.0, 0.0 },
-    .{ 1.0, 0.0, -2.0, 1.0 },
+    .{ 1.0, -1.7, -5.0, 1.0 },
 };
 var mat_model = [4][4]f32{
     .{ 1.0, 0.0, 0.0, 0.0 },
@@ -126,12 +140,18 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         .common =
         \\#version 300 es
         \\#define vertex_max_count 256
+        \\#define index_max_count 1024
         \\struct vertex_t {
         \\  highp vec3 i_std_position;
+        \\  highp float _pad_i_std_position_3;
         \\  highp vec3 i_color;
+        \\  highp float _pad_i_color_3;
         \\};
-        \\uniform vertex_data {
+        \\layout(packed) uniform vertex_data {
         \\  vertex_t V[vertex_max_count];
+        \\};
+        \\layout(packed) uniform index_data {
+        \\  int I[index_max_count];
         \\};
         ,
         .vertex =
@@ -146,18 +166,23 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\  vec2 full_vmin = vec2(1.0);
         \\  vec2 full_vmax = vec2(-1.0);
         \\  for (uint ti = 0U; ti < u_tri_count; ti++) {
+        \\    uint ti_offs = 3U*ti;
+        \\    // Handle primitive restart
+        \\    if (I[ti_offs+0U] < 0) continue;
+        \\    if (I[ti_offs+1U] < 0) continue;
+        \\    if (I[ti_offs+2U] < 0) continue;
+        \\    // What are the on-screen bounds of this?
         \\    vec2 vmin = vec2(1.0);
         \\    vec2 vmax = vec2(-1.0);
         \\    for (uint vi_offs = 0U; vi_offs < 3U; vi_offs++) {
         \\      uint vi = (3U*ti) + vi_offs;
-        \\      vec4 v = vec4(V[vi].i_std_position, 1.0);
-        \\      v = u_mat_model * v;
-        \\      v = u_mat_view * v;
-        \\      v = u_mat_proj * v;
+        \\      vec4 v = vec4(V[I[vi]].i_std_position, 1.0);
+        \\      v = u_mat_proj * u_mat_view * u_mat_model * v;
         \\      if (abs(v.w) >= 0.00001) {
         \\        v.xyz /= v.w;
         \\      } else {
-        \\        v.xyz /= 0.00001;
+        \\        //v.xyz /= (v.w < 0.0 ? -1.0 : 1.0)*0.00001;
+        \\        continue;
         \\      }
         \\      vmin = min(vmin, v.xy);
         \\      vmax = max(vmax, v.xy);
@@ -173,8 +198,8 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\    full_vmin = vec2(2.0, 2.0);
         \\    full_vmax = full_vmin;
         \\  }
-        \\  //full_vmin=vec2(-0.1);full_vmax=vec2(0.1);
-        \\  if(false)full_vmin=vec2(-1.0);full_vmax=vec2(1.0);
+        \\  //full_vmin=vec2(-0.4);full_vmax=vec2(0.4);
+        \\  if(true){full_vmin=vec2(-1.0);full_vmax=vec2(1.0);}
         \\  vec2 spos = mix(full_vmin, full_vmax, bvec2((gl_VertexID&1)!=0,(gl_VertexID&2)!=0));
         \\  v_spos = spos;
         \\  v_origin = (inverse(u_mat_view) * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -185,6 +210,7 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         ,
         .fragment =
         \\precision highp float;
+        \\precision highp int;
         \\uniform highp mat4 u_mat_proj;
         \\uniform highp mat4 u_mat_view;
         \\uniform highp mat4 u_mat_model;
@@ -195,13 +221,21 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\out lowp vec4 f_color;
         \\void main() {
         \\  mediump vec4 used_color = vec4(0.0, 0.0, 0.0, 0.0);
-        \\  highp float used_time = 100.0;
+        \\  const highp float start_used_time = 100.0;
+        \\  highp float used_time = start_used_time;
+        \\  bool did_hit = false;
         \\  for (uint ti = 0U; ti < u_tri_count; ti++) {
         \\    // Compute values in unison (not guaranteed, maybe I should use transform feedback instead)
         \\    highp vec3 cv[3];
+        \\    uint ti_offs = 3U*ti;
+        \\    // Handle primitive restart
+        \\    if (I[ti_offs+0U] < 0) continue;
+        \\    if (I[ti_offs+1U] < 0) continue;
+        \\    if (I[ti_offs+2U] < 0) continue;
         \\    for (uint vi_offs = 0U; vi_offs < 3U; vi_offs++) {
-        \\      uint vi = (3U*ti) + vi_offs;
-        \\      cv[vi_offs] = (u_mat_model * vec4(V[vi].i_std_position, 1.0)).xyz;
+        \\      uint vi = ti_offs + vi_offs;
+        \\      uint ri = uint(I[vi]); // real index
+        \\      cv[vi_offs] = (u_mat_model * vec4(V[ri].i_std_position, 1.0)).xyz;
         \\    }
         \\    // Now compute different values per fragment
         \\    // Compute plane normal s.t. for all valid i, dot(plane, vec4(cv[i], 1.0)) == 0
@@ -210,12 +244,11 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\    // Project onto plane and ensure it's a forward hit
         \\    // Here we also prevent a divide by zero when it goes parallel (it doesn't crash, it just produces garbage)
         \\    float hit_dist = dot(plane, vec4(v_origin, 1.0));
-        \\    float hit_cosang = -dot(plane, vec4(v_dir, 1.0));
-        \\    if (abs(hit_cosang) < 0.001) continue; // if we aren't backface culling, this gets a bit complicated...
-        \\    float hit_time = hit_dist / hit_cosang;
-        \\    if (hit_time < 0.001) continue;
-        \\    if (hit_time >= used_time) continue;
-        \\    used_time = hit_time;
+        \\    float hit_cosang = -dot(plane, vec4(v_dir, 0.0));
+        \\    if (-dot(plane.xyz, v_dir) < 0.001) continue;
+        \\    //if (abs(hit_cosang) < 0.001) continue; // if we aren't backface culling, this gets a bit complicated...
+        \\    float hit_time = hit_dist / abs(hit_cosang);
+        \\
         \\    vec3 hit_pos = v_origin + (v_dir * hit_time);
         \\    // Compute barycentric coordinates
         \\    // u = un-normalised
@@ -232,20 +265,26 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\    vec3 b = vec3(1.0-dot(b2,vec2(1.0)), b2);
         \\    // Clip if out of range
         \\    if (any(lessThan(b, vec3(0.0)))) continue;
+        \\
+        \\    //
+        \\    // CLAIM OUR HIT! (this is a no `continue` zone!)
+        \\    //
+        \\    did_hit = true;
+        \\    used_time = hit_time;
         \\    // Building a grid for now so I can see if this is actually hitting stuff correctly...
         \\    //b.yz=mod(b.yz*8.0,1.0);b.x=1.0-b.y-b.z;
-        \\    b.yz=mod(b.yz,1.0);b.x=1.0-b.y-b.z;
+        \\    //b.yz=mod(b.yz,1.0);b.x=1.0-b.y-b.z;
         \\    mat3 cm = mat3(
-        \\      V[(3U*ti)+0U].i_color,
-        \\      V[(3U*ti)+1U].i_color,
-        \\      V[(3U*ti)+2U].i_color);
+        \\      V[I[ti_offs+0U]].i_color,
+        \\      V[I[ti_offs+1U]].i_color,
+        \\      V[I[ti_offs+2U]].i_color);
         \\    used_color = vec4(cm * b, 1.0);
         \\    // if (min(b.x, min(b.y, b.z)) <= 0.05) used_color = vec4(vec3(0.0), 1.0); // outline
         \\    //used_color=vec4(vec3(dot(b,vec3(0.5))),1.0);
         \\    //used_color=vec4(vec3(1.0),1.0);
         \\    //used_color=vec4(mod(hit_pos, vec3(1.0)),1.0);
         \\  }
-        \\  if (used_color.a < 1.0/256.0) discard;
+        \\  if (!did_hit) discard;
         \\  f_color = used_color;
         \\  vec2 depth_fraction = (u_mat_proj * vec4(0.0, 0.0, -used_time/length(v_dir), 1.0)).zw;
         \\  gl_FragDepth = depth_fraction[0] / depth_fraction[1];
@@ -255,14 +294,20 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
     errdefer GL.DeleteProgram(sprog_test_rt);
 
     // Set up VBOs (actually used as a UBO)
-    var vbos: [1]GL.buffer_ref_t = @splat(.none);
+    var vbos: [2]GL.buffer_ref_t = @splat(.none);
     GL.GenBuffers(@intCast(vbos.len), &vbos);
     errdefer GL.DeleteBuffers(@intCast(vbos.len), &vbos);
     vbo_main = vbos[0];
+    vbo_index = vbos[1];
     {
         GL.BindBuffer(.array, vbo_main);
         defer GL.BindBuffer(.array, .none);
         GL.BufferData(.array, @sizeOf(@TypeOf(va_main[0])) * va_main.len, &va_main, .static_draw);
+    }
+    {
+        GL.BindBuffer(.element_array, vbo_index);
+        defer GL.BindBuffer(.element_array, .none);
+        GL.BufferData(.element_array, @sizeOf(@TypeOf(va_index[0])) * va_index.len, &va_index, .static_draw);
     }
 
     // Set up VAOs
@@ -270,7 +315,7 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
     GL.GenVertexArrays(@intCast(vaos.len), &vaos);
     errdefer GL.DeleteVertexArrays(@intCast(vaos.len), &vaos);
     vao_main = vaos[0];
-    vao_empty = vaos[0];
+    vao_empty = vaos[1];
     {
         GL.BindVertexArray(vao_main);
         defer GL.BindVertexArray(.none);
@@ -284,6 +329,8 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
             GL.EnableVertexAttribArray(@intCast(GL.GetAttribLocation(sprog_test, "i_color")));
         }
     }
+
+    if (GL.GetError() != .none) return error.FailedSetup;
 }
 
 pub fn app_deinit(app: *@This()) void {
@@ -296,6 +343,8 @@ pub fn app_tick(app: *@This()) !?u8 {
     // Put something onto the screen
     GL.Enable(.depth_test);
     defer GL.Disable(.depth_test);
+    GL.Enable(.cull_face);
+    defer GL.Disable(.cull_face);
     GL.ClearColor(0.5, 0.0, 0.3, 0.0);
     GL.Clear(.mask(&.{ .color, .depth, .stencil }));
     {
@@ -310,13 +359,19 @@ pub fn app_tick(app: *@This()) !?u8 {
 
             GL.BindVertexArray(vao_main);
             defer GL.BindVertexArray(.none);
-            GL.DrawArrays(.triangles, 0, @intCast(va_main.len));
+            GL.BindBuffer(.element_array, vbo_index);
+            defer GL.BindBuffer(.element_array, .none);
+            if (GL.GetError() != .none) return error.Shit;
+            GL.DrawElements(.triangles, @intCast(va_index.len), .unsigned_int, 0);
             {
-                const old_offs = mat_view[3][0];
-                defer mat_view[3][0] = old_offs;
-                mat_view[3][0] += 0.3;
-                GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test, "u_mat_view")), 1, .FALSE, @ptrCast(&mat_view));
-                GL.DrawArrays(.triangles, 0, @intCast(va_main.len));
+                const old_offs_x = mat_model[3][0];
+                const old_offs_y = mat_model[3][1];
+                defer mat_model[3][0] = old_offs_x;
+                defer mat_model[3][1] = old_offs_y;
+                mat_model[3][0] += 0.3;
+                mat_model[3][1] += 0.3;
+                GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test, "u_mat_model")), 1, .FALSE, @ptrCast(&mat_model));
+                GL.DrawElements(.triangles, @intCast(va_index.len), .unsigned_int, 0);
             }
         } else {
             // UBO version
@@ -326,19 +381,25 @@ pub fn app_tick(app: *@This()) !?u8 {
             GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_mat_view")), 1, .FALSE, @ptrCast(&mat_view));
             GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_mat_model")), 1, .FALSE, @ptrCast(&mat_model));
             GL.Uniform1f(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_ang_rot_z")), ang_rot_z);
-            GL.Uniform1ui(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_tri_count")), @intCast(@divExact(va_main.len, 3)));
+            GL.Uniform1ui(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_tri_count")), @intCast(@divExact(va_index.len, 3)));
 
             GL.BindVertexArray(vao_empty);
             defer GL.BindVertexArray(.none);
             GL.BindBufferBase(.uniform, 0, vbo_main);
             defer GL.BindBufferBase(.uniform, 0, .none);
             GL.UniformBlockBinding(sprog_test_rt, GL.GetUniformBlockIndex(sprog_test_rt, "vertex_data"), 0);
+            GL.BindBufferBase(.uniform, 1, vbo_index);
+            defer GL.BindBufferBase(.uniform, 1, .none);
+            GL.UniformBlockBinding(sprog_test_rt, GL.GetUniformBlockIndex(sprog_test_rt, "index_data"), 1);
             GL.DrawArrays(.triangle_strip, 0, 4);
             {
-                const old_offs = mat_view[3][0];
-                defer mat_view[3][0] = old_offs;
-                mat_view[3][0] += 0.3;
-                GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_mat_view")), 1, .FALSE, @ptrCast(&mat_view));
+                const old_offs_x = mat_model[3][0];
+                const old_offs_y = mat_model[3][1];
+                defer mat_model[3][0] = old_offs_x;
+                defer mat_model[3][1] = old_offs_y;
+                mat_model[3][0] += 0.3;
+                mat_model[3][1] += 0.3;
+                GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test_rt, "u_mat_model")), 1, .FALSE, @ptrCast(&mat_model));
                 GL.DrawArrays(.triangle_strip, 0, 4);
             }
         }

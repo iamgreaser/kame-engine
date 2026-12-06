@@ -119,7 +119,12 @@ pub var DisableVertexAttribArray: *const fn (GLuint) callconv(.c) void = undefin
 // GLES3.0 2.9.3 Drawing Commands
 pub var DrawArrays: *const fn (primitive_type_t, GLint, GLsizei) callconv(.c) void = undefined;
 // last entry is actually a pointer, but because we're only using buffer objects, it's actually actually a pointer-width unsigned integer
-pub var DrawElements: *const fn (primitive_type_t, GLint, GLsizei, usize) callconv(.c) void = undefined;
+pub const element_type_t = enum(GLenum) {
+    unsigned_byte = C.GL_UNSIGNED_BYTE,
+    unsigned_short = C.GL_UNSIGNED_SHORT,
+    unsigned_int = C.GL_UNSIGNED_INT,
+};
+pub var DrawElements: *const fn (primitive_type_t, GLsizei, element_type_t, usize) callconv(.c) void = undefined;
 
 // GLES3.0 2.10 Buffer Objects
 pub const buffer_ref_t = packed struct(GLuint) {
