@@ -11,7 +11,7 @@ const GL = @import("GL.zig");
 
 const sdl_state_t = @import("sdl_state_t.zig");
 
-const use_raytracing = true;
+var use_raytracing: bool = false;
 
 //
 // Variables
@@ -96,13 +96,6 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         .common =
         \\#version 300 es
         \\#define vertex_max_count 256
-        \\struct vertex_t {
-        \\  highp vec3 i_std_position;
-        \\  highp vec3 i_color;
-        \\};
-        \\uniform vertex_data {
-        \\  vertex_t vertices[vertex_max_count];
-        \\};
         ,
         .vertex =
         \\in vec3 i_std_position;
@@ -374,6 +367,15 @@ pub fn app_tick(app: *@This()) !?u8 {
                 C.SDL_EVENT_KEY_DOWN => switch (ev.key.key) {
                     C.SDLK_ESCAPE => return 0, // Standard exit
                     C.SDLK_F5 => return 2, // Requested restart
+                    // ZIG 0.17.1 BUG: These segfault under -fincremental unless I have the log line. TODO: Diagnose and report!
+                    C.SDLK_1 => {
+                        log.info("Selected renderer: Rasteriser", .{});
+                        use_raytracing = false;
+                    },
+                    C.SDLK_2 => {
+                        log.info("Selected renderer: Raytracer", .{});
+                        use_raytracing = true;
+                    },
                     else => {},
                 },
                 else => {},
