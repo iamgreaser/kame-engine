@@ -204,8 +204,10 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\  if(true){full_vmin=vec2(-1.0);full_vmax=vec2(1.0);}
         \\  vec2 spos = mix(full_vmin, full_vmax, bvec2((gl_VertexID&1)!=0,(gl_VertexID&2)!=0));
         \\  v_spos = spos;
-        \\  v_origin = (inverse(u_mat_view) * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-        \\  v_dir = (inverse(u_mat_view) * vec4(spos*vec2(1.0/u_mat_proj[0][0], 1.0/u_mat_proj[1][1]), -1.0, 0.0)).xyz;
+        \\  // This is faster to compute inside the vertex shader.
+        \\  // It's also faster to compute in model space than in view space, but I'll probably have to compute stuff in world space anyway...
+        \\  v_origin = (inverse(u_mat_model) * inverse(u_mat_view) * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        \\  v_dir = (inverse(u_mat_model) * inverse(u_mat_view) * vec4(spos*vec2(1.0/u_mat_proj[0][0], 1.0/u_mat_proj[1][1]), -1.0, 0.0)).xyz;
         \\  gl_Position = vec4(spos, 0.0, 1.0);
         \\  //gl_Position=vec4(1.0);
         \\}
@@ -237,7 +239,7 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\    for (uint vi_offs = 0U; vi_offs < 3U; vi_offs++) {
         \\      uint vi = ti_offs + vi_offs;
         \\      uint ri = uint(I[vi]); // real index
-        \\      cv[vi_offs] = (u_mat_model * vec4(V[ri].i_std_position, 1.0)).xyz;
+        \\      cv[vi_offs] = V[ri].i_std_position;
         \\    }
         \\    // Now compute different values per fragment
         \\    // Compute plane normal s.t. for all valid i, dot(plane, vec4(cv[i], 1.0)) == 0
@@ -270,9 +272,9 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\  // Compute barycentric coordinates
         \\  // u = un-normalised
         \\  // sorry, this is kinda disgusting
-        \\  vec3 p0 = (u_mat_model * vec4(V[I[used_offs+0U]].i_std_position, 1.0)).xyz;
-        \\  vec3 p1 = (u_mat_model * vec4(V[I[used_offs+1U]].i_std_position, 1.0)).xyz;
-        \\  vec3 p2 = (u_mat_model * vec4(V[I[used_offs+2U]].i_std_position, 1.0)).xyz;
+        \\  vec3 p0 = V[I[used_offs+0U]].i_std_position;
+        \\  vec3 p1 = V[I[used_offs+1U]].i_std_position;
+        \\  vec3 p2 = V[I[used_offs+2U]].i_std_position;
         \\  vec3 ud1 = p1 - p0;
         \\  vec3 ud2 = p2 - p0;
         \\  vec3 hit_pos = v_origin + (v_dir * used_time);
