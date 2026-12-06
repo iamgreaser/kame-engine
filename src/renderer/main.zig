@@ -96,6 +96,15 @@ var mat_model = [4][4]f32{
 
 var ang_rot_z: f32 = 0.0;
 
+fn on_gl_debug(source: GL.GLenum, typ: GL.GLenum, id: GL.GLuint, severity: GL.GLenum, length: GL.GLsizei, message: [*:0]const u8, ud: ?*const anyopaque) callconv(.c) void {
+    _ = source;
+    _ = typ;
+    _ = id;
+    _ = severity;
+    _ = ud;
+    log.debug("GL: {s}", .{@as([]const u8, message[0..@intCast(length)])});
+}
+
 pub fn app_init(app: *@This(), init: std.process.Init) !void {
     app.* = .{
         .io = init.io,
@@ -106,6 +115,9 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
 
     // Set up our OpenGL wrapper
     try GL.init_wrapper();
+
+    // Set up a debug hook
+    GL.DebugMessageCallback(on_gl_debug, null);
 
     // Compile and link a shader program
     sprog_test = try compile_shader_program(.{

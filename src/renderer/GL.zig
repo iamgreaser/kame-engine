@@ -87,6 +87,11 @@ pub const primitive_type_t = enum(GLenum) {
     triangle_fan = C.GL_TRIANGLE_FAN,
     triangles = C.GL_TRIANGLES,
 };
+pub const primitive_type_single_t = enum(GLenum) {
+    points = C.GL_POINTS,
+    lines = C.GL_LINES,
+    triangles = C.GL_TRIANGLES,
+};
 
 // GLES3.0 2.9 Vertex Arrays
 // last entry is actually a pointer, but because we're only using buffer objects, it's actually actually a pointer-width unsigned integer
@@ -145,11 +150,15 @@ pub const buffer_target_t = enum(GLenum) {
     transform_feedback = C.GL_TRANSFORM_FEEDBACK_BUFFER, // 2.15.?
     uniform = C.GL_UNIFORM_BUFFER, // 2.12.6.2.?
 };
+pub const based_buffer_target_t = enum(GLenum) {
+    transform_feedback = C.GL_TRANSFORM_FEEDBACK_BUFFER, // 2.15.?
+    uniform = C.GL_UNIFORM_BUFFER, // 2.12.6.2.?
+};
 pub var BindBuffer: *const fn (buffer_target_t, buffer_ref_t) callconv(.c) void = undefined;
 
 // GLES3.0 2.10.1.1 Binding Buffer Objects to Indexed Targets
-pub var BindBufferRange: *const fn (buffer_target_t, GLuint, buffer_ref_t, GLintptr, GLsizeiptr) callconv(.c) void = undefined;
-pub var BindBufferBase: *const fn (buffer_target_t, GLuint, buffer_ref_t) callconv(.c) void = undefined;
+pub var BindBufferRange: *const fn (based_buffer_target_t, GLuint, buffer_ref_t, GLintptr, GLsizeiptr) callconv(.c) void = undefined;
+pub var BindBufferBase: *const fn (based_buffer_target_t, GLuint, buffer_ref_t) callconv(.c) void = undefined;
 
 // GLES3.0 2.10.2 Creating Buffer Object Data Stores
 pub const buffer_usage_t = enum(GLenum) {
@@ -239,6 +248,9 @@ pub var UniformMatrix4fv: *const fn (GLint, GLsizei, GLboolean, [*]const GLfloat
 // GLES3.0 2.12.6.5 Uniform Buffer Object Bindings
 pub var UniformBlockBinding: *const fn (program_ref_t, GLuint, GLuint) callconv(.c) void = undefined;
 
+// GLES3.0 2.12.8 Output Variables
+pub var TransformFeedbackVaryings: *const fn (program_ref_t, GLsizei, [*]const [*:0]const u8, transform_feedback_buffer_mode_t) callconv(.c) void = undefined;
+
 // GLES3.0 2.14 Asynchronous Queries
 pub const query_ref_t = packed struct(GLuint) {
     v: GLuint,
@@ -257,6 +269,24 @@ pub const query_target_t = enum(GLenum) {
 };
 pub var BeginQuery: *const fn (query_target_t, query_ref_t) callconv(.c) void = undefined;
 pub var EndQuery: *const fn (query_target_t) callconv(.c) void = undefined;
+
+// GLES3.0 2.15.1 Transform Feedback Objects
+pub const transform_feedback_ref_t = packed struct(GLuint) {
+    v: GLuint,
+    pub const none = @This(){ .v = 0 };
+};
+pub var GenTransformFeedbacks: *const fn (GLsizei, [*]transform_feedback_ref_t) callconv(.c) void = undefined;
+pub var DeleteTransformFeedbacks: *const fn (GLsizei, [*]const transform_feedback_ref_t) callconv(.c) void = undefined;
+pub const transform_feedback_target_t = enum(GLenum) {
+    transform_feedback = C.GL_TRANSFORM_FEEDBACK,
+};
+pub var BindTransformFeedback: *const fn (transform_feedback_target_t, transform_feedback_ref_t) callconv(.c) void = undefined;
+
+// GLES3.0 2.15.2 Transform Feedback Primitive Capture
+pub var BeginTransformFeedback: *const fn (primitive_type_single_t) callconv(.c) void = undefined;
+pub var EndTransformFeedback: *const fn () callconv(.c) void = undefined;
+pub var PauseTransformFeedback: *const fn () callconv(.c) void = undefined;
+pub var ResumeTransformFeedback: *const fn () callconv(.c) void = undefined;
 
 // GLES3.0 4.2.3 Clearing the Buffers
 pub const clear_mask_t = packed struct(GLbitfield) {
@@ -385,3 +415,7 @@ pub fn GetProgrami(program: program_ref_t, comptime pname: program_iv_pname_t) p
 
 pub var GetShaderInfoLog: *const fn (shader_ref_t, GLsizei, ?*GLsizei, [*:0]u8) callconv(.c) void = undefined;
 pub var GetProgramInfoLog: *const fn (program_ref_t, GLsizei, ?*GLsizei, [*:0]u8) callconv(.c) void = undefined;
+
+// KHR_debug
+pub const DEBUGPROC = *const fn (GLenum, GLenum, GLuint, GLenum, GLsizei, [*:0]const u8, ?*const anyopaque) callconv(.c) void;
+pub var DebugMessageCallback: *const fn (DEBUGPROC, ?*const anyopaque) callconv(.c) void = undefined;
