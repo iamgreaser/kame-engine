@@ -1,4 +1,4 @@
-//! KAME: Kick-Arse Metaverse Environment
+//! KAME: Kick-Arse Metaverse Engine
 
 const std = @import("std");
 const Io = std.Io;
