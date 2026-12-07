@@ -368,69 +368,106 @@ And this is where it's similar to a low-level graphics API like OpenGL.
 
 ### Client to server
 
-| Type | Name                     |
-|-----:|--------------------------|
-|`0300`| Namespace Request        |
-|`0302`| Namespace Delete         |
-|`0380`| Namespace Request Result |
-|`0382`| Namespace Added          |
-|`0384`| Namespace Deleted        |
-|`0500`| Buffer Allocate          |
-|`0502`| Buffer Delete            |
-|`0504`| Buffer Load              |
+| Type | Name              |
+|-----:|-------------------|
+|`0300`| Namespace Request |
+|`0302`| Namespace Delete  |
+|`0500`| Buffer Allocate   |
+|`0502`| Buffer Delete     |
+|`0504`| Buffer Load       |
 
 ### Server to client
 
-| Type | Name          |
-|-----:|---------------|
+| Type | Name                     |
+|-----:|--------------------------|
+|`0380`| Namespace Request Result |
 
 ## Message descriptions
 
 ### `0300` Namespace Request
 
 ```
+  query_cookie: u64le,
   old_namespace_id: u16le,
 ```
 
-Request a namespace. This MUST be the first thing a client sends when it connects, and the client MUST wait for a `0380` Namespace Request Result message from the server.
+Request a namespace. This SHOULD be the first thing a client sends when it connects, and the client SHOULD wait for a `0380` Namespace Request Result message from the server.
+
+`query_cookie` SHOULD be a sufficiently random 64-bit integer.
 
 `old_namespace_id` is usually 0, unless you have a namespace ID you were using before and you needed to reconnect or something. The server MAY ignore the request and give you a new namespace ID.
 
+If an old renderer is dumping its state into a new renderer process, then the old renderer SHOULD NOT send this message in its main connection.
+
 ### `0302` Namespace Delete
+
+```
+  namespace_id: u16le,
+```
+
+Delete the given namespace. If it doesn't exist, just do nothing.
+
+`namespace_id` MUST be at least 1.
 
 ### `0380` Namespace Request Result
 
 ```
+  query_cookie: u64le,
   namespace_id: u16le,
 ```
 
-Tells the client what their namespace ID is.
+Tells the client what their namespace ID is in response to a `0300` Namespace Request message.
 
-`namespace_id` MUST be at least 1.
-
-### `0382` Namespace Added
-
-```
-  namespace_id: u16le,
-```
-
-A namespace has just been created.
-
-`namespace_id` MUST be at least 1.
-
-### `0384` Namespace Deleted
-
-```
-  namespace_id: u16le,
-```
-
-A namespace has just been deleted.
+`query_cookie` MUST match what was sent in the request message.
 
 `namespace_id` MUST be at least 1.
 
 ### `0500` Buffer Allocate
+
+```
+  buffer_id: u16le,
+  namespace_id: u16le,
+  size_bytes: u32le,
+```
+
+Allocates a buffer. Put whatever data you want to in here.
+
+`namespace_id` MUST be at least 1. If it doesn't exist, then this operation is a no-op.
+
+`buffer_id` MUST be at least 1.
+
+If the buffer `namespace_id:buffer_id` exists, reallocate it as if it were a new buffer.
+
 ### `0502` Buffer Delete
+
+```
+  buffer_id: u16le,
+  namespace_id: u16le,
+```
+
+Delete the given buffer. If it doesn't exist, just do nothing.
+
+`namespace_id` MUST be at least 1.
+
+`buffer_id` MUST be at least 1.
+
 ### `0504` Buffer Load
+
+```
+  buffer_id: u16le,
+  namespace_id: u16le,
+  offset_bytes: u32le,
+  data: [_]u8,
+```
+
+`namespace_id` MUST be at least 1.
+
+`buffer_id` MUST be at least 1.
+
+If the buffer `namespace_id:buffer_id` doesn't exist, just do nothing.
+
+Otherwise, the data MUST fit within the buffer space - that is:
+$$0 \le \texttt{offset\_bytes} \le \left(\texttt{offset\_bytes} + \texttt{data.len}\right) \le \texttt{buffer.size\_bytes}$$
 
 ------------------------------
 

@@ -90,6 +90,12 @@ pub fn write_msg_and_flush(writer: *Io.Writer, comptime T: type, v: *const T) !v
     try writer.flush();
 }
 
+pub fn random_cookie(io: Io, comptime T: type) T {
+    var buf: [@sizeOf(T)]u8 = undefined;
+    io.random(&buf);
+    return std.mem.readInt(T, &buf, .native);
+}
+
 //
 // Path handling
 //

@@ -119,6 +119,7 @@ fn app_on_msg_from_client(app: *@This(), client: *app_interface_t.client_t, msg:
             // TODO: Handle namespaces! Currently using namespace 1 for everything.
             try kame.write_msg_and_flush(client.writer, kame.msg_from_renderer_t, &.{
                 .namespace_request_result = .{
+                    .query_cookie = nreq.query_cookie,
                     .namespace_id = 1,
                 },
             });

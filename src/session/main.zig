@@ -131,6 +131,7 @@ fn app_on_client_upsert(app: *@This(), node_id: u16, tcp_server_port: u16, type_
             // Request namespace ID
             try kame.write_msg_and_flush(app.renderer_api.?.writer.?, kame.msg_to_renderer_t, &.{
                 .namespace_request = .{
+                    .query_cookie = kame.random_cookie(app.io, u64),
                     .old_namespace_id = old_namespace_id,
                 },
             });
