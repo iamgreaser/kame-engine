@@ -71,4 +71,35 @@ pub fn build(b: *std.Build) void {
         const run_child_mod_tests = b.addRunArtifact(child_mod_tests);
         test_step.dependOn(&run_child_mod_tests.step);
     }
+
+    // Build documentation
+    const doc_build_step = b.step("docs", "Build documentation");
+    inline for (&.{
+        .{ "docs/protocol.md", "protocol.pdf" },
+    }) |t| {
+        const src_fname, const dst_fname = t;
+        const doc_build = b.addSystemCommand(
+            &.{ "pandoc", "-f", "markdown", "-t", "pdf", "--pdf-engine", "xelatex" },
+        );
+
+        // Output filename
+        doc_build.addArgs(&.{"-o"});
+        const out_doc = doc_build.addOutputFileArg2(dst_fname, .{});
+        const out_inst = b.addInstallFile(out_doc, "share/doc/kame-metaverse/" ++ dst_fname);
+        // Input filename
+        doc_build.addFileArg2(b.path(src_fname), .{});
+
+        // Depend on it!
+        doc_build_step.dependOn(&out_inst.step);
+    }
+
+    const doc_wake_step = b.step("livedocs", "Build documentation and reload mupdf instances");
+    const doc_wake_run = b.addSystemCommand(&.{ "killall", "-HUP", "mupdf" });
+    doc_wake_run.step.dependOn(doc_build_step);
+    doc_wake_step.dependOn(&doc_wake_run.step);
+
+    // By default, run tests and build documentation, and reload mupdf instances
+    b.default_step.dependOn(test_step);
+    b.default_step.dependOn(doc_build_step);
+    b.default_step.dependOn(doc_wake_step);
 }
