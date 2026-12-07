@@ -290,6 +290,7 @@ TODO: This needs work, I'm not sure if it will behave how I would want it to beh
 5. The old node connects to the new node.
 6. The old node sends a state dump to the new node.
 7. The old node now forwards all received messages directly to the new node, while continuing to process them.
+- PROBLEM: Replies may be hard to track. This will need to be one connection per client.
 8. The old node tells the server that it is now ready to be transferred.
 9. The new node tells the server that it is now ready to be transferred.
 10. The server announces to all its clients that connections to the old node are now to go to the new port.

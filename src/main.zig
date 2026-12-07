@@ -29,16 +29,21 @@ pub const task_response_t = union(enum) {
 const task_specs = [_]task_spec_t{
     .{
         .id = "renderer",
-        .argv = &.{
-            kame.path(&.{ ".", "zig-out", "bin", "kame-renderer" }),
-        },
+        .node_id = 1,
+        .argv = &.{kame.path(&.{ ".", "zig-out", "bin", "kame-renderer" })},
     },
-    .{ .id = "session", .argv = &.{kame.path(&.{ ".", "zig-out", "bin", "kame-session" })} },
+    .{
+        .id = "session",
+        .node_id = 2,
+        .argv = &.{kame.path(&.{ ".", "zig-out", "bin", "kame-session" })},
+    },
 };
 
 // Just in case a child thread somehow escapes, we define this globally.
 var response_queue_backing: [4]task_response_t = undefined;
 var response_queue: Io.Queue(task_response_t) = undefined;
+
+var svt_list: [task_specs.len]supervised_task_t = undefined;
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
@@ -51,10 +56,10 @@ pub fn main(init: std.process.Init) !void {
     defer response_queue.close(io);
 
     // Set up our tasks.
-    var svt_list: [task_specs.len]supervised_task_t = undefined;
     for (&svt_list, &task_specs) |*svt, *spec| {
         svt.* = .{
             .spec = spec,
+            .node_id = spec.node_id,
             .response_queue = &response_queue,
         };
     }
@@ -118,6 +123,9 @@ pub const task_spec_t = struct {
     /// A name to identify this task by.
     id: []const u8,
 
+    /// Current hardcoded node ID to use.
+    node_id: u16,
+
     /// Program filename and arguments.
     /// The program filename MUST be a path to a file! It can be relative or absolute.
     /// - `./some_executable` is OK.
@@ -141,6 +149,7 @@ test task_spec_t {
     const PSEP = kame.PSEP;
     const spec: task_spec_t = .{
         .id = "example",
+        .node_id = 12345,
         .argv = &.{
             kame.path(&.{ ".", "zig-out", "bin", "example-program" }),
             "--example",
@@ -171,6 +180,7 @@ pub const supervised_task_t = struct {
 
     // Arguments
     spec: *const task_spec_t,
+    node_id: u16,
     response_queue: *Io.Queue(task_response_t),
 
     // Runtime stuff
@@ -179,6 +189,9 @@ pub const supervised_task_t = struct {
     child_stdout: ?Io.File = null,
     got_ready: bool = false,
     thread_spawn_wait: ?Io.Future(void) = null,
+    stdin_writer_buf: [2 + 0xFFFF]u8 = undefined,
+    stdin_writer_obj: ?Io.File.Writer = null,
+    stdin_writer: ?*Io.Writer = null,
 
     pub fn start(svt: *supervised_task_t, io: Io) !void {
         // Clean up before starting
@@ -218,6 +231,7 @@ pub const supervised_task_t = struct {
         // Clean this up to the bare minimum
         svt.* = .{
             .spec = svt.spec,
+            .node_id = svt.node_id,
             .response_queue = svt.response_queue,
         };
     }
@@ -261,9 +275,36 @@ pub const supervised_task_t = struct {
                 .ready => |ready| {
                     if (!svt.got_ready) {
                         svt.got_ready = true;
-                        log.info("task ready - type ID \"{s}\", TCP port {d}", .{ ready.type_id, ready.tcp_server_port });
+                        log.info("task ready - node ID {X:4>0}, type ID \"{s}\", TCP port {d}", .{ svt.node_id, ready.type_id, ready.tcp_server_port });
+                        // Send a response
+                        try svt.send_msg(&.{
+                            .welcome = .{
+                                .node_id = svt.node_id,
+                            },
+                        });
+                        try svt.broadcast_msg_to_others(&.{
+                            .client_upsert = .{
+                                .node_id = svt.node_id,
+                                .tcp_server_port = ready.tcp_server_port,
+                                .type_id = ready.type_id,
+                            },
+                        });
                     }
                 },
+            }
+        }
+    }
+
+    pub fn send_msg(svt: *supervised_task_t, msg: *const kame.msg_from_supervisor_t) !void {
+        try kame.write_msg_and_flush(svt.stdin_writer.?, kame.msg_from_supervisor_t, msg);
+    }
+
+    pub fn broadcast_msg_to_others(svt: *supervised_task_t, msg: *const kame.msg_from_supervisor_t) !void {
+        for (&svt_list) |*other| {
+            if (other != svt) {
+                other.send_msg(msg) catch |e| {
+                    log.err("failed to broadcast message to node ID {d}: {}", .{ other.node_id, e });
+                };
             }
         }
     }
@@ -294,6 +335,11 @@ pub const supervised_task_t = struct {
         svt.child_stdout = stdout;
         child.stdin = null;
         child.stdout = null;
+
+        svt.stdin_writer_obj = stdin.writerStreaming(io, &svt.stdin_writer_buf);
+        defer svt.stdin_writer_obj = null;
+        svt.stdin_writer = &svt.stdin_writer_obj.?.interface;
+        defer svt.stdin_writer = null;
 
         // Reap output thread when done
         var thread_stdout_read: ?Io.Future(void) = null;

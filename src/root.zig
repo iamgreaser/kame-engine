@@ -8,6 +8,8 @@ const Io = std.Io;
 //
 pub const msg_to_supervisor_t = @import("protocol/supervisor.zig").msg_to_supervisor_t;
 pub const msg_from_supervisor_t = @import("protocol/supervisor.zig").msg_from_supervisor_t;
+pub const msg_to_renderer_t = @import("protocol/renderer.zig").msg_to_renderer_t;
+pub const msg_from_renderer_t = @import("protocol/renderer.zig").msg_from_renderer_t;
 
 //
 // Message packing and unpacking
@@ -124,6 +126,9 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
             app_init: *const fn (app: *options.app_t, init: std.process.Init) anyerror!void,
             app_deinit: *const fn (app: *options.app_t) void,
             app_tick: *const fn (app: *options.app_t) anyerror!?u8,
+            app_on_client_upsert: ?*const fn (app: *options.app_t, node_id: u16, tcp_server_port: u16, type_id: []const u8) anyerror!void = null,
+            app_on_client_delete: ?*const fn (app: *options.app_t, node_id: u16) anyerror!void = null,
+            app_on_msg_from_client: ?*const fn (app: *options.app_t, client: *client_t, msg: *const options.msg_from_client_t) anyerror!void = null,
         };
         const Self = @This();
         app: *options.app_t,
@@ -138,16 +143,20 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
         client_next_id: u64 = 1,
         clients_array_mutex: Io.Mutex = .init,
         clients: std.ArrayList(*client_t) = .empty,
+        node_id: ?u16 = null,
 
         const event_t = union(enum) {
             server_thread_dead: void,
             client_stopped: *client_t,
         };
 
-        const client_t = struct {
+        pub const client_t = struct {
             id: u64,
             stream: Io.net.Stream,
             thread: ?Io.Future(anyerror!void),
+            writer_obj: Io.net.Stream.Writer,
+            writer: *Io.Writer,
+            writer_buf: [2 + 0xFFFF]u8 = undefined,
         };
 
         pub fn run(sa: *Self, init_data: std.process.Init) !u8 {
@@ -251,7 +260,9 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
                             defer client.thread = null;
                             app_log.debug("reap A {*}", .{fut});
                             fut.cancel(io) catch |e| {
-                                app_log.err("error reported from child thread: {}", .{e});
+                                if (e != error.ReadFailed and e != error.EndOfStream) {
+                                    app_log.err("error reported from child thread: {}", .{e});
+                                }
                             };
                         }
 
@@ -278,7 +289,9 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
                         defer d.thread = null;
                         app_log.debug("reap B {*}", .{fut});
                         fut.cancel(io) catch |e| {
-                            app_log.err("error reported from child thread: {}", .{e});
+                            if (e != error.ReadFailed and e != error.EndOfStream) {
+                                app_log.err("error reported from child thread: {}", .{e});
+                            }
                         };
                     }
                 }
@@ -303,7 +316,11 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
                         .id = id,
                         .stream = stream,
                         .thread = null,
+                        .writer_obj = undefined, // To be defined below
+                        .writer = undefined, // To be defined below
                     };
+                    client.writer_obj = stream.writer(io, &client.writer_buf);
+                    client.writer = &client.writer_obj.interface;
 
                     try sa.clients_array_mutex.lock(io);
                     defer sa.clients_array_mutex.unlock(io);
@@ -347,6 +364,7 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
                 var msg: options.msg_from_client_t = undefined;
                 try read_any(&msg_reader, @TypeOf(msg), true, &msg);
                 app_log.debug("msg: {any}", .{msg});
+                if (sa.vtable.app_on_msg_from_client) |f| try f(sa.app, client, &msg);
             }
         }
 
@@ -366,6 +384,42 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
                 var msg: msg_from_supervisor_t = undefined;
                 try read_any(&msg_reader, @TypeOf(msg), true, &msg);
                 app_log.debug("msg: {any}", .{msg});
+                switch (msg) {
+                    //
+                    .welcome => |*welcome| {
+                        if (welcome.node_id < 1) {
+                            app_log.err("assigned invalid node ID {d}", .{welcome.node_id});
+                            return error.ProtocolViolation;
+                        }
+                        if (sa.node_id) |ref| {
+                            if (welcome.node_id != ref) {
+                                app_log.err("attempted to change node ID from {d} to {d}", .{ ref, welcome.node_id });
+                                return error.ProtocolViolation;
+                            }
+                        } else {
+                            sa.node_id = welcome.node_id;
+                        }
+                        app_log.info("assigned node ID {d}", .{welcome.node_id});
+                    },
+
+                    .client_upsert => |*cu| {
+                        // TODO: Handle what happens when it's our node ID
+                        if (cu.node_id < 1) {
+                            app_log.err("invalid node ID {d}", .{cu.node_id});
+                            return error.ProtocolViolation;
+                        }
+                        if (sa.vtable.app_on_client_upsert) |f| try f(sa.app, cu.node_id, cu.tcp_server_port, cu.type_id);
+                    },
+
+                    .client_delete => |*cd| {
+                        // TODO: Handle what happens when it's our node ID
+                        if (cd.node_id < 1) {
+                            app_log.err("invalid node ID {d}", .{cd.node_id});
+                            return error.ProtocolViolation;
+                        }
+                        if (sa.vtable.app_on_client_delete) |f| try f(sa.app, cd.node_id);
+                    },
+                }
             }
         }
     };

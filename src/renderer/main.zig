@@ -23,18 +23,19 @@ sdl: sdl_state_t,
 // Interface
 //
 var app_data: @This() = undefined;
-var app_interface: kame.supervised_app_t(.{
+const app_interface_t = kame.supervised_app_t(.{
     .type_id = .renderer,
     .app_t = @This(),
-    // TODO: Protocols!
-    .msg_from_client_t = struct {},
-    .msg_to_client_t = struct {},
-}) = .{
+    .msg_from_client_t = kame.msg_to_renderer_t,
+    .msg_to_client_t = kame.msg_from_renderer_t,
+});
+var app_interface: app_interface_t = .{
     .app = &app_data,
     .vtable = &.{
         .app_init = app_init,
         .app_deinit = app_deinit,
         .app_tick = app_tick,
+        .app_on_msg_from_client = app_on_msg_from_client,
     },
 };
 
@@ -107,6 +108,23 @@ fn on_gl_debug(source: GL.GLenum, typ: GL.GLenum, id: GL.GLuint, severity: GL.GL
     _ = severity;
     _ = ud;
     log.debug("GL: {s}", .{@as([]const u8, message[0..@intCast(length)])});
+}
+
+fn app_on_msg_from_client(app: *@This(), client: *app_interface_t.client_t, msg: *const kame.msg_to_renderer_t) anyerror!void {
+    _ = app;
+    log.debug("msg from handler: {any}", .{msg});
+    switch (msg.*) {
+        .namespace_request => |nreq| {
+            log.info("namespace request, aiming for old namespace ID {d}", .{nreq.old_namespace_id});
+            // TODO: Handle namespaces! Currently using namespace 1 for everything.
+            try kame.write_msg_and_flush(client.writer, kame.msg_from_renderer_t, &.{
+                .namespace_request_result = .{
+                    .namespace_id = 1,
+                },
+            });
+        },
+        else => {}, // TODO!
+    }
 }
 
 pub fn app_init(app: *@This(), init: std.process.Init) !void {
