@@ -1,5 +1,5 @@
 ---
-title: Basic Inter-Process Communication (IPC) Protocol
+title: Inter-Process Communication (IPC) Protocols
 documentclass: report
 mainfont: Noto Sans CJK JP
 sansfont: Noto Sans CJK JP
@@ -168,25 +168,25 @@ In this section, `stdin` and `stdout` are relative to the client running on the 
 
 | Group | Name       |
 |------:|------------|
-|   `02`| Supervisor |
+|   `03`| Supervisor |
 
 ### Client to server
 
 | Type | Name  |
 |-----:|-------|
-|`0200`| Ready |
+|`0300`| Ready |
 
 ### Server to client
 
 | Type | Name          |
 |-----:|---------------|
-|`0280`| Welcome       |
-|`0282`| Client Update |
-|`0284`| Client Delete |
+|`0380`| Welcome       |
+|`0382`| Client Upsert |
+|`0384`| Client Delete |
 
 ## Message descriptions
 
-### `0200` Supervisor Ready
+### `0300` Supervisor Ready
 
 ```
   tcp_server_port: u16le,
@@ -201,7 +201,7 @@ This tells the server that the client is ready to receive instructions and clien
 
 `type_id` MUST be no more than $2^{6}-1 = 63$ **bytes** (not characters or codepoints!).
 
-### `0280` Supervisor Welcome
+### `0380` Supervisor Welcome
 
 ```
   node_id: u16le,
@@ -211,7 +211,7 @@ This is your node ID. If it is ever re-sent, it MUST not change, otherwise this 
 
 `node_id` MUST be at least 1.
 
-### `0282` Supervisor Client Set
+### `0382` Supervisor Client Upsert
 
 ```
   node_id: u16le,
@@ -223,7 +223,7 @@ A node has been added to the supervisor bus, or has had its details updated.
 
 If you are connected to this `node_id` and the `tcp_server_port` has changed, you MUST connect to the new port and then disconnect from the old port.
 
-### `0284` Supervisor Client Delete
+### `0384` Supervisor Client Delete
 
 ```
   node_id: u16le,
@@ -235,16 +235,18 @@ A node has been removed from the supervisor bus. If you are connected to this no
 
 # Supervisor bus protocol - flows
 
+TODO make this sort of stuff work, modifying it as needed, and ensure the documentation is correct
+
 ## General startup flow
 
 ### Happy case
 
 1. The server spawns the client.
 2. The client initialises.
-3. The client sends a `0200` Supervisor Ready message to the server.
-4. The server assigns a client ID, and sends a `0280` Welcome message to the client to inform it of its node ID.
-5. For every client on the bus excluding the current one, the server sends a `0282` Client Update message to the client.
-6. The server broadcasts a `0282` Client Set message to all clients except for this one with all the details for this client.
+3. The client sends a `0300` Supervisor Ready message to the server.
+4. The server assigns a client ID, and sends a `0380` Supervisor Welcome message to the client to inform it of its node ID.
+5. For every client on the bus excluding the current one, the server sends a `0382` Supervisor Client Upsert message to the client.
+6. The server broadcasts a `0382` Supervisor Client Upsert message to all clients except for this one with all the details for this client.
 
 The client can attempt to connect to any of these clients at will.
 
@@ -279,6 +281,8 @@ The client can attempt to connect to any of these clients at will.
 
 ### Happy case
 
+TODO: This needs work, I'm not sure if it will behave how I would want it to behave.
+
 1. The server spawns a new client, which we will call the "new node". The old client is the "old node".
 2. The new node initialises.
 3. The new node sends a `ready` message to the server.
@@ -311,4 +315,129 @@ The client can attempt to connect to any of these clients at will.
 9. The server closes the `stdout` and `stdin` of the new node, and continues to use the old node.
 10. The old node notices that the port it was trying to forward to has closed. It stops forwarding messages, and continues as usual.
 
+------------------------------
+
+# Renderer protocol
+
+TODO!
+
+## Introduction
+
+There are many cool things we can draw a scene onto!
+
+- Computer screens!
+- Cellphone screens!
+- VR headsets! (Basically, 2 weird screens next to each other! And they move! All the time!)
+- Outputs for livestreaming!
+
+To make things even more exciting, if you have a VR headset... if you don't update the video output, people can get sick and/or fall over and injure themselves! Wow! Amazing! Let's not do that!
+
+So, here's the basic idea.
+
+Instead of telling the API to draw certain things at certain points in time before swapping framebuffers around, you tell the API where everything should be, and then you tell it when you've finished updating the scene so it can update everything in one go, so it can make a keyframe.
+
+If you want to show something on a VR headset, you will need a reference point in the scene, and it could draw the scene twice (once for each eye)... and it'll probably be slightly away from the given reference point, maybe by up to about 2 metres.
+
+To keep things somewhat efficient, you only tell the API what needs to be updated. You don't tell it to set everything up every single frame. That's inefficient. It also makes it harder to track changes, just in case we need to move stuff between keyframes.
+
+Got all that? Good, because it's about to get weird.
+
+### Namespaces
+
+Oh, you thought you were the only one talking to a renderer? Hmm. It seems like you'll have to learn to **share**.
+
+Everything else that exists in the renderer belongs to a namespace. So the first thing you'll need to do is say "hello, I'd like to be able to do stuff. Please give me a number." And then the renderer should give you a number. And from there on out, you will be known as that number. It's so beautiful! It's just like prison! Wait, shit-
+
+This exists mostly so that you can have more than 1 session (each in a separate process), and they can all connect to a single renderer.
+
+As an added bonus, you can refer to objects in different namespaces; for example, if you were making a portal to go between two different sessions, and you wanted it to be a seamless transition, that's a sensible way to do it. However, if the namespace gets deleted, then you do need a reasonable fallback.
+
+### Buffers
+
+And this is where it's similar to a low-level graphics API like OpenGL.
+
+## Message list
+
+### Type groups
+
+| Group | Name       |
+|------:|------------|
+|   `03`| Namespaces |
+|   `05`| Buffers    |
+
+### Client to server
+
+| Type | Name                     |
+|-----:|--------------------------|
+|`0300`| Namespace Request        |
+|`0302`| Namespace Delete         |
+|`0380`| Namespace Request Result |
+|`0382`| Namespace Added          |
+|`0384`| Namespace Deleted        |
+|`0500`| Buffer Allocate          |
+|`0502`| Buffer Delete            |
+|`0504`| Buffer Load              |
+
+### Server to client
+
+| Type | Name          |
+|-----:|---------------|
+
+## Message descriptions
+
+### `0300` Namespace Request
+
+```
+  old_namespace_id: u16le,
+```
+
+Request a namespace. This MUST be the first thing a client sends when it connects, and the client MUST wait for a `0380` Namespace Request Result message from the server.
+
+`old_namespace_id` is usually 0, unless you have a namespace ID you were using before and you needed to reconnect or something. The server MAY ignore the request and give you a new namespace ID.
+
+### `0302` Namespace Delete
+
+### `0380` Namespace Request Result
+
+```
+  namespace_id: u16le,
+```
+
+Tells the client what their namespace ID is.
+
+`namespace_id` MUST be at least 1.
+
+### `0382` Namespace Added
+
+```
+  namespace_id: u16le,
+```
+
+A namespace has just been created.
+
+`namespace_id` MUST be at least 1.
+
+### `0384` Namespace Deleted
+
+```
+  namespace_id: u16le,
+```
+
+A namespace has just been deleted.
+
+`namespace_id` MUST be at least 1.
+
+### `0500` Buffer Allocate
+### `0502` Buffer Delete
+### `0504` Buffer Load
+
+------------------------------
+
+# Session protocol
+
+TODO!
+
+## Introduction
+
+TODO! I'd like there to be a way to have sessions talk to each other. I do like that seamless portal idea...
 

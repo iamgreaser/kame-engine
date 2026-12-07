@@ -5,7 +5,7 @@ const log = std.log.scoped(.protocol_supervisor);
 const Io = std.Io;
 
 pub const msg_to_supervisor_type_t = enum(u16) {
-    ready = 0x0200,
+    ready = 0x0300,
     _,
 };
 pub const msg_to_supervisor_t = union(msg_to_supervisor_type_t) {
