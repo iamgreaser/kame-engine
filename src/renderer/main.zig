@@ -298,7 +298,7 @@ pub fn app_tick(app: *@This()) !?u8 {
         if (avail == C.GL_TRUE) {
             var elapsed: GL.GLuint = 0;
             GL.GetQueryObjectuiv(aq_timer, .query_result, &elapsed);
-            log.debug("time: {d:>10}", .{elapsed});
+            //log.debug("time: {d:>10}", .{elapsed});
         }
     }
 
