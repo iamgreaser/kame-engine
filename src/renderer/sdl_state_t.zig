@@ -26,7 +26,7 @@ pub fn init() !sdl_state_t {
 
     // Create our window
     sdl.window = C.SDL_CreateWindow(
-        "レンデ　３",
+        "KAME",
         screen_xlen,
         screen_ylen,
         C.SDL_WINDOW_OPENGL | C.SDL_WINDOW_ALWAYS_ON_TOP,
