@@ -18,6 +18,7 @@ const zfar = 200.0; // 200m
 
 const app_t = @This();
 
+const buffer_key_t = struct { namespace_id: u16, buffer_id: u16 };
 //
 // Variables
 //
@@ -31,8 +32,12 @@ gl_queue: Io.Queue(gl_msg_t) = undefined,
 sprog_test: GL.program_ref_t = .none,
 vao_main: GL.vao_ref_t = .none,
 aq_timer: GL.query_ref_t = .none,
-buffer_main: buffer_t = .init,
-buffer_index: buffer_t = .init,
+
+// Current mapping:
+// 1: Main vertex data: []va_main_t
+// 2: Element index list: []u32/i32 (basically, all bits set is primitive restart and the rest is a real index)
+buffer_map: std.AutoHashMapUnmanaged(buffer_key_t, *buffer_t) = .empty,
+
 ang_rot_z: f32 = 0.0,
 
 mat_proj: [4][4]f32 = .{
@@ -239,14 +244,41 @@ fn on_gl_debug(source: GL.GLenum, typ: GL.GLenum, id: GL.GLuint, severity: GL.GL
 }
 
 // TODO not hardcode this!
-fn find_buffer(app: *app_t, namespace_id: u16, buffer_id: u16) ?*buffer_t {
-    return switch (namespace_id) {
-        1 => switch (buffer_id) {
-            1 => &app.buffer_main,
-            2 => &app.buffer_index,
-            else => null,
+const find_buffer_style_t = enum(u8) {
+    ///
+    gl_allocated,
+    map_allocated,
+};
+fn find_buffer(app: *app_t, namespace_id: u16, buffer_id: u16, style: find_buffer_style_t) ?*buffer_t {
+    const key: buffer_key_t = .{
+        .namespace_id = namespace_id,
+        .buffer_id = buffer_id,
+    };
+    const opt_buffer: ?*buffer_t = app.buffer_map.get(key);
+
+    switch (style) {
+        .gl_allocated => if (opt_buffer) |buffer| {
+            if (buffer.gl_obj == GL.buffer_ref_t.none) return null;
         },
-        else => null,
+        .map_allocated => {},
+    }
+    return opt_buffer;
+}
+
+fn ensure_buffer(app: *app_t, namespace_id: u16, buffer_id: u16) !*buffer_t {
+    const key: buffer_key_t = .{
+        .namespace_id = namespace_id,
+        .buffer_id = buffer_id,
+    };
+    return app.buffer_map.get(key) orelse buffer: {
+        try app.buffer_map.ensureUnusedCapacity(app.allocator, 1);
+        app.buffer_map.lockPointers();
+        defer app.buffer_map.unlockPointers();
+        const buffer = try app.allocator.create(buffer_t);
+        errdefer app.allocator.destroy(buffer);
+        buffer.* = .{};
+        app.buffer_map.putAssumeCapacity(key, buffer);
+        break :buffer buffer;
     };
 }
 
@@ -264,17 +296,16 @@ fn app_on_msg_from_client(app: *app_t, client: *app_interface_t.client_t, msg: *
         },
 
         .buffer_allocate => |balloc| {
-            if (app.find_buffer(balloc.namespace_id, balloc.buffer_id)) |buffer| {
-                try buffer.allocate(app, app.io, app.allocator, balloc.size_bytes);
-            }
+            const buffer = try app.ensure_buffer(balloc.namespace_id, balloc.buffer_id);
+            try buffer.allocate(app, app.io, app.allocator, balloc.size_bytes);
         },
         .buffer_delete => |bdel| {
-            if (app.find_buffer(bdel.namespace_id, bdel.buffer_id)) |buffer| {
+            if (app.find_buffer(bdel.namespace_id, bdel.buffer_id, .map_allocated)) |buffer| {
                 buffer.delete(app, app.io, app.allocator);
             }
         },
         .buffer_load => |bload| {
-            if (app.find_buffer(bload.namespace_id, bload.buffer_id)) |buffer| {
+            if (app.find_buffer(bload.namespace_id, bload.buffer_id, .map_allocated)) |buffer| {
                 try buffer.load(app, app.io, bload.offset_bytes, bload.data);
             }
         },
@@ -353,12 +384,6 @@ pub fn app_init(app: *app_t, init: std.process.Init) !void {
     });
     errdefer GL.DeleteProgram(app.sprog_test);
 
-    // Set up VBOs
-    //try app.buffer_main.allocate(app, app.io, app.allocator, @sizeOf(@TypeOf(va_main[0])) * va_main.len);
-    //try app.buffer_main.load(app, app.io, 0, std.mem.sliceAsBytes(&va_main));
-    //try app.buffer_index.allocate(app, app.io, app.allocator, @sizeOf(@TypeOf(va_index[0])) * va_index.len);
-    //try app.buffer_index.load(app, app.io, 0, std.mem.sliceAsBytes(&va_index));
-
     // Set up VAOs
     var vaos: [1]GL.vao_ref_t = @splat(.none);
     GL.GenVertexArrays(@intCast(vaos.len), &vaos);
@@ -377,14 +402,25 @@ pub fn app_init(app: *app_t, init: std.process.Init) !void {
 pub fn app_deinit(app: *app_t) void {
     GL.DeleteProgram(app.sprog_test);
 
-    inline for (&.{
-        &app.buffer_index,
-        &app.buffer_main,
-    }) |buffer| {
-        buffer.delete(app, app.io, app.allocator);
-        app.pump_gl_queue() catch |e| {
-            log.err("error while pumping GL command queue at end: {}", .{e});
-        };
+    // Empty the buffers first, while keeping the buffer_t objects around
+    // WARNING: valueIterator() returns *pointers* to the values, which themselves are also pointers!
+    // Here it'll spit out an error...
+    {
+        var iter = app.buffer_map.valueIterator();
+        while (iter.next()) |buffer| {
+            buffer.*.delete(app, app.io, app.allocator);
+            pump_gl_queue(app) catch {};
+        }
+    }
+    // Now free the buffers and the buffer map
+    // WARNING: Remember what I said about valueIterator() returning pointers to pointers?
+    // If you don't dereference a pointer, it crashes!
+    {
+        defer app.buffer_map.clearAndFree(app.allocator);
+        var iter = app.buffer_map.valueIterator();
+        while (iter.next()) |buffer| {
+            app.allocator.destroy(buffer.*);
+        }
     }
 
     app.sdl.deinit();
@@ -407,14 +443,19 @@ pub fn app_tick(app: *app_t) !?u8 {
         GL.BeginQuery(.time_elapsed, app.aq_timer);
         defer GL.EndQuery(.time_elapsed);
 
-        if (app.buffer_main.gl_obj != GL.buffer_ref_t.none and app.buffer_index.gl_obj != GL.buffer_ref_t.none) {
+        skip_draw: {
+            // Get buffers
+            const namespace_id: u16 = 1;
+            const buffer_main = app.find_buffer(namespace_id, 1, .gl_allocated) orelse break :skip_draw;
+            const buffer_index = app.find_buffer(namespace_id, 2, .gl_allocated) orelse break :skip_draw;
+
             // Prepare VAOs
             {
                 GL.BindVertexArray(app.vao_main);
                 defer GL.BindVertexArray(.none);
 
                 {
-                    GL.BindBuffer(.array, app.buffer_main.gl_obj);
+                    GL.BindBuffer(.array, buffer_main.gl_obj);
                     defer GL.BindBuffer(.array, .none);
                     GL.VertexAttribPointer(@intCast(GL.GetAttribLocation(app.sprog_test, "i_std_position")), 3, .float, .FALSE, @sizeOf(va_main_t), @intFromPtr(&@as(*allowzero va_main_t, @ptrFromInt(0)).v));
                     GL.EnableVertexAttribArray(@intCast(GL.GetAttribLocation(app.sprog_test, "i_std_position")));
@@ -434,10 +475,10 @@ pub fn app_tick(app: *app_t) !?u8 {
 
                 GL.BindVertexArray(app.vao_main);
                 defer GL.BindVertexArray(.none);
-                GL.BindBuffer(.element_array, app.buffer_index.gl_obj);
+                GL.BindBuffer(.element_array, buffer_index.gl_obj);
                 defer GL.BindBuffer(.element_array, .none);
                 if (GL.GetError() != .none) return error.Shit;
-                GL.DrawElements(.triangle_strip, @intCast(@divFloor(app.buffer_index.p_size, @sizeOf(GL.GLint))), .unsigned_int, 0);
+                GL.DrawElements(.triangle_strip, @intCast(@divFloor(buffer_index.p_size, @sizeOf(GL.GLint))), .unsigned_int, 0);
             }
         }
     }
