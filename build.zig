@@ -16,7 +16,7 @@ pub fn build(b: *std.Build) void {
     });
 
     const mod = b.addModule("kame", .{
-        .root_source_file = b.path("src/root.zig"),
+        .root_source_file = b.path("src/lib/kame/root.zig"),
         .target = target,
     });
 
