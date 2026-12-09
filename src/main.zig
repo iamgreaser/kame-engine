@@ -445,7 +445,9 @@ pub const supervised_task_t = struct {
         while (true) {
             var ev_buf: [@sizeOf(std.os.linux.inotify_event) + std.os.linux.NAME_MAX + 1]u8 = undefined;
             const sz = inotify_fd.readStreaming(io, &.{&ev_buf}) catch |e| {
-                log.err("error trying to read inotify descriptor: {}", .{e});
+                if (e != error.Canceled) {
+                    log.err("error trying to read inotify descriptor: {}", .{e});
+                }
                 return;
             };
             if (sz == 0) {
