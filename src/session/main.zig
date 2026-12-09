@@ -325,6 +325,7 @@ fn app_tick(app: *@This()) !?u8 {
             mesh.mat_model[2][0] = sz;
             mesh.mat_model[0][0] = cz;
         }
+        app.va_meshes[1].mat_model[3][1] = (0.5 + 0.5 * @sin(app.ang_rot_z * 2.0)) * 0.5;
     }
     try app.upload_my_buffer(3, 0, std.mem.sliceAsBytes(&app.va_meshes));
 
