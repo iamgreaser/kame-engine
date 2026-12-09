@@ -13,20 +13,26 @@ pub const supervised_app_options_t = struct {
 };
 pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
     return struct {
+        const Self = @This();
         pub const app_log = std.log.scoped(options.type_id);
         pub const vtable_t = struct {
-            app_init: *const fn (app: *options.app_t, init: std.process.Init) anyerror!void,
+            app_init: *const fn (app: *options.app_t, sa: *Self, init: std.process.Init) anyerror!void,
+            app_post_init: *const fn (app: *options.app_t) anyerror!void,
             app_deinit: *const fn (app: *options.app_t) void,
             app_tick: *const fn (app: *options.app_t) anyerror!?u8,
             app_on_client_upsert: ?*const fn (app: *options.app_t, node_id: u16, tcp_server_port: u16, type_id: []const u8) anyerror!void = null,
             app_on_client_delete: ?*const fn (app: *options.app_t, node_id: u16) anyerror!void = null,
             app_on_msg_from_client: ?*const fn (app: *options.app_t, client: *client_t, msg: *const options.msg_from_client_t) anyerror!void = null,
         };
-        const Self = @This();
         app: *options.app_t,
         vtable: *const vtable_t,
         stdin_dead: std.atomic.Value(bool) = .init(false),
         allocator: std.mem.Allocator = undefined, // will be filled in in .run()
+
+        announced_ready: bool = false,
+        stdout_writer_buf: [2 + 0xFFFF]u8 = undefined,
+        stdout_writer_obj: ?Io.File.Writer = null,
+        stdout_writer: ?*Io.Writer = null,
 
         event_bus_queue_backing: [32]event_t = undefined,
         event_bus_queue: Io.Queue(event_t) = undefined, // will be filled in in run()
@@ -60,7 +66,7 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
             // Set some fields before we start
             sa.allocator = init_data.gpa;
 
-            try sa.vtable.app_init(sa.app, init_data);
+            try sa.vtable.app_init(sa.app, sa, init_data);
             defer sa.vtable.app_deinit(sa.app);
 
             // Set up event bus
@@ -71,6 +77,11 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
                 .{ sa, io },
             );
             defer event_bus_thread.cancel(io);
+
+            // Set up stdout
+            const stdout_file = Io.File.stdout();
+            sa.stdout_writer_obj = stdout_file.writerStreaming(io, &sa.stdout_writer_buf);
+            sa.stdout_writer = &sa.stdout_writer_obj.?.interface;
 
             // Set up server port and allocator
             sa.server = try (try Io.net.IpAddress.parse("127.0.0.1", 0)).listen(io, .{});
@@ -86,29 +97,15 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
                 app_log.err("error reported from server thread: {}", .{e});
             };
 
-            app_log.info("Child process announcing ready", .{});
-
-            const stdout_file = Io.File.stdout();
-            var stdout_writer_buf: [2 + 0xFFFF]u8 = undefined;
-            var stdout_writer_obj = stdout_file.writerStreaming(io, &stdout_writer_buf);
-            const stdout_writer = &stdout_writer_obj.interface;
-
-            // Announce ready!
-            try kame.write_msg_and_flush(stdout_writer, kame.msg_to_supervisor_t, &.{
-                .ready = .{
-                    .tcp_server_port = sa.server.?.socket.address.getPort(),
-                    .type_id = @tagName(options.type_id),
-                },
-            });
-
-            app_log.info("Child process ready", .{});
-
             var stdin_fut = try io.concurrent(task_stdin, .{ sa, io });
             defer _ = stdin_fut.cancel(io) catch |e| {
                 if (e != error.ReadFailed and e != error.EndOfStream) {
                     app_log.err("error reported from stdin thread: {}", .{e});
                 }
             };
+
+            try sa.vtable.app_post_init(sa.app);
+
             while (!sa.stdin_dead.load(.acquire)) {
                 if (try sa.vtable.app_tick(sa.app)) |return_code| {
                     return return_code;
@@ -116,6 +113,22 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
             }
 
             return 0;
+        }
+
+        pub fn announce_ready(sa: *Self) !void {
+            if (sa.announced_ready) return;
+            app_log.info("Child process announcing ready", .{});
+
+            // Announce ready!
+            try kame.write_msg_and_flush(sa.stdout_writer.?, kame.msg_to_supervisor_t, &.{
+                .ready = .{
+                    .tcp_server_port = sa.server.?.socket.address.getPort(),
+                    .type_id = @tagName(options.type_id),
+                },
+            });
+            sa.announced_ready = true;
+
+            app_log.info("Child process ready", .{});
         }
 
         fn task_event_bus(sa: *Self, io: Io) void {

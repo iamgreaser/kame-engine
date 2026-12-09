@@ -295,18 +295,6 @@ pub const supervised_task_t = struct {
                                 .type_id = svt.type_id.?,
                             },
                         });
-                        // Let this node know of all other nodes
-                        for (&svt_list) |*other| {
-                            if (other != svt and other.tcp_server_port != null and other.type_id != null) {
-                                try svt.send_msg(&.{
-                                    .client_upsert = .{
-                                        .node_id = other.node_id,
-                                        .tcp_server_port = other.tcp_server_port.?,
-                                        .type_id = other.type_id.?,
-                                    },
-                                });
-                            }
-                        }
                     }
                 },
             }
@@ -332,7 +320,7 @@ pub const supervised_task_t = struct {
         defer svt.response_queue.putOne(io, .{
             .task_dead = .{
                 .svt = svt,
-                .status = if (svt.needs_reload.load(.acquire))
+                .status = if (svt.needs_reload.load(.acquire) and exit_status == .ok)
                     .requested_respawn
                 else
                     exit_status,
@@ -399,6 +387,22 @@ pub const supervised_task_t = struct {
             log.err("error when spawning stdout read thread: {}", .{e});
             return;
         };
+
+        // Let this node know of all other nodes
+        for (&svt_list) |*other| {
+            if (other != svt and other.tcp_server_port != null and other.type_id != null) {
+                svt.send_msg(&.{
+                    .client_upsert = .{
+                        .node_id = other.node_id,
+                        .tcp_server_port = other.tcp_server_port.?,
+                        .type_id = other.type_id.?,
+                    },
+                }) catch |e| {
+                    log.err("error when sending node info: {}", .{e});
+                    return;
+                };
+            }
+        }
     }
 
     fn decode_term(svt: *supervised_task_t, term: std.process.Child.Term) exit_status_t {

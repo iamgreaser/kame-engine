@@ -25,6 +25,7 @@ const buffer_key_t = struct { namespace_id: u16, buffer_id: u16 };
 allocator: std.mem.Allocator,
 io: Io,
 sdl: sdl_state_t,
+sa: *app_interface_t,
 
 gl_queue_buf: [2048]gl_msg_t = undefined,
 gl_queue: Io.Queue(gl_msg_t) = undefined,
@@ -81,6 +82,7 @@ var app_interface: app_interface_t = .{
     .app = &app_data,
     .vtable = &.{
         .app_init = app_init,
+        .app_post_init = app_post_init,
         .app_deinit = app_deinit,
         .app_tick = app_tick,
         .app_on_msg_from_client = app_on_msg_from_client,
@@ -354,11 +356,12 @@ fn pump_gl_queue(app: *app_t) !void {
     }
 }
 
-pub fn app_init(app: *app_t, init: std.process.Init) !void {
+fn app_init(app: *app_t, sa: *app_interface_t, init: std.process.Init) !void {
     app.* = .{
         .io = init.io,
         .allocator = init.gpa,
         .sdl = undefined, // FILLED IN BELOW
+        .sa = sa,
     };
     app.sdl = try sdl_state_t.init();
     errdefer app.sdl.deinit();
@@ -419,7 +422,11 @@ pub fn app_init(app: *app_t, init: std.process.Init) !void {
     if (GL.GetError() != .none) return error.FailedSetup;
 }
 
-pub fn app_deinit(app: *app_t) void {
+fn app_post_init(app: *app_t) !void {
+    try app.sa.announce_ready();
+}
+
+fn app_deinit(app: *app_t) void {
     GL.DeleteProgram(app.sprog_test);
 
     // Empty the buffers first, while keeping the buffer_t objects around
@@ -446,7 +453,7 @@ pub fn app_deinit(app: *app_t) void {
     app.sdl.deinit();
 }
 
-pub fn app_tick(app: *app_t) !?u8 {
+fn app_tick(app: *app_t) !?u8 {
     // See if we have any requests for stuff that should happen on the OpenGL thread
     try pump_gl_queue(app);
 

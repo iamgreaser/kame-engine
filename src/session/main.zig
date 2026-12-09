@@ -10,6 +10,8 @@ const kame = @import("kame");
 // Variables
 //
 io: Io,
+sa: *app_interface_t,
+
 renderer_api: ?renderer_api_t = null,
 va_meshes: [2]va_meshes_t = .{
     // Spinning cube
@@ -96,16 +98,18 @@ comptime {
 // Interface
 //
 var app_data: @This() = undefined;
-var app_interface: kame.supervised_app_t(.{
+const app_interface_t = kame.supervised_app_t(.{
     .type_id = .session,
     .app_t = @This(),
     // TODO: Protocols!
     .msg_from_client_t = struct {},
     .msg_to_client_t = struct {},
-}) = .{
+});
+var app_interface: app_interface_t = .{
     .app = &app_data,
     .vtable = &.{
         .app_init = app_init,
+        .app_post_init = app_post_init,
         .app_deinit = app_deinit,
         .app_tick = app_tick,
         .app_on_client_upsert = app_on_client_upsert,
@@ -129,10 +133,15 @@ pub fn main(init: std.process.Init) !u8 {
     return try app_interface.run(init);
 }
 
-fn app_init(app: *@This(), init: std.process.Init) !void {
+fn app_init(app: *@This(), sa: *app_interface_t, init: std.process.Init) !void {
     app.* = .{
         .io = init.io,
+        .sa = sa,
     };
+}
+
+fn app_post_init(app: *@This()) !void {
+    _ = app; // Announce ready once we connect
 }
 
 fn app_deinit(app: *@This()) void {
@@ -255,6 +264,8 @@ fn task_renderer_recv(app: *@This()) anyerror!void {
                         // Initialise everything!
                         app.renderer_api.?.namespace_id = nres.namespace_id;
                         try app.init_renderer_data();
+                        // Announce ready!
+                        try app.sa.announce_ready();
                     }
                 } else {
                     log.err("got unexpected namespace_request_result", .{});
