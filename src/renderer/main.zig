@@ -397,6 +397,8 @@ pub fn app_tick(app: *app_t) !?u8 {
     defer GL.Disable(.depth_test);
     GL.Enable(.cull_face);
     defer GL.Disable(.cull_face);
+    GL.Enable(.primitive_restart_fixed_index);
+    defer GL.Disable(.primitive_restart_fixed_index);
     GL.ClearColor(0.5, 0.0, 0.3, 0.0);
     GL.Clear(.mask(&.{ .color, .depth, .stencil }));
     {
@@ -433,7 +435,7 @@ pub fn app_tick(app: *app_t) !?u8 {
                 GL.BindBuffer(.element_array, app.buffer_index.gl_obj);
                 defer GL.BindBuffer(.element_array, .none);
                 if (GL.GetError() != .none) return error.Shit;
-                GL.DrawElements(.triangles, @intCast(@divFloor(app.buffer_index.p_size, @sizeOf(GL.GLint))), .unsigned_int, 0);
+                GL.DrawElements(.triangle_strip, @intCast(@divFloor(app.buffer_index.p_size, @sizeOf(GL.GLint))), .unsigned_int, 0);
             }
         }
     }
