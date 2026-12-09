@@ -69,7 +69,7 @@ fn renderer_api_deinit(app: *@This()) void {
         if (r.thread_recv) |*fut| {
             defer r.thread_recv = null;
             fut.cancel(app.io) catch |e| {
-                if (e != error.EndOfStream) {
+                if (e != error.EndOfStream and e != error.ReadFailed) {
                     log.err("error on renderer recv thread close: {}", .{e});
                 }
             };
