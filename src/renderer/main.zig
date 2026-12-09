@@ -246,16 +246,6 @@ pub fn app_tick(app: *@This()) !?u8 {
         defer GL.BindBuffer(.element_array, .none);
         if (GL.GetError() != .none) return error.Shit;
         GL.DrawElements(.triangles, @intCast(va_index.len), .unsigned_int, 0);
-        {
-            const old_offs_x = mat_model[3][0];
-            const old_offs_y = mat_model[3][1];
-            defer mat_model[3][0] = old_offs_x;
-            defer mat_model[3][1] = old_offs_y;
-            mat_model[3][0] += 0.3;
-            mat_model[3][1] += 0.3;
-            GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test, "u_mat_model")), 1, .FALSE, @ptrCast(&mat_model));
-            GL.DrawElements(.triangles, @intCast(va_index.len), .unsigned_int, 0);
-        }
     }
     try app.sdl.send_frame();
     if (GL.GetError() != .none) return error.FailedAtEnd;
