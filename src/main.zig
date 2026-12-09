@@ -319,7 +319,7 @@ pub const supervised_task_t = struct {
 
     pub fn broadcast_msg_to_others(svt: *supervised_task_t, msg: *const kame.msg_from_supervisor_t) !void {
         for (&svt_list) |*other| {
-            if (other != svt) {
+            if (other != svt and other.stdin_writer != null) {
                 other.send_msg(msg) catch |e| {
                     log.err("failed to broadcast message to node ID {d}: {}", .{ other.node_id, e });
                 };
@@ -345,16 +345,6 @@ pub const supervised_task_t = struct {
 
         svt.got_ready = false;
 
-        // Reap inotify thread when done
-        var thread_inotify_wait = io.concurrent(
-            supervised_task_t.task_inotify_wait,
-            .{ svt, io },
-        ) catch |e| {
-            log.err("error when spawning inotify thread: {}", .{e});
-            return;
-        };
-        defer thread_inotify_wait.cancel(io);
-
         var child = std.process.spawn(io, .{
             .argv = svt.spec.argv,
             .stdin = .pipe,
@@ -375,6 +365,16 @@ pub const supervised_task_t = struct {
         defer svt.stdin_writer_obj = null;
         svt.stdin_writer = &svt.stdin_writer_obj.?.interface;
         defer svt.stdin_writer = null;
+
+        // Reap inotify thread when done
+        var thread_inotify_wait = io.concurrent(
+            supervised_task_t.task_inotify_wait,
+            .{ svt, io },
+        ) catch |e| {
+            log.err("error when spawning inotify thread: {}", .{e});
+            return;
+        };
+        defer thread_inotify_wait.cancel(io);
 
         // Reap output thread when done
         var thread_stdout_read: ?Io.Future(void) = null;

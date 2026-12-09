@@ -11,11 +11,46 @@ const kame = @import("kame");
 //
 io: Io,
 renderer_api: ?renderer_api_t = null,
+va_meshes: [2]va_meshes_t = .{
+    // Spinning cube
+    .{
+        .mat_model = .{
+            .{ 1.0, 0.0, 0.0, 0.0 },
+            .{ 0.0, 1.0, 0.0, 0.0 },
+            .{ 0.0, 0.0, 1.0, 0.0 },
+            .{ 0.0, 0.0, 0.0, 1.0 },
+        },
+        .offset = 0 * @sizeOf(i32),
+        .len = (15) - 1,
+    },
+
+    // Pointing arrow
+    .{
+        .mat_model = .{
+            .{ 1.0, 0.0, 0.0, 0.0 },
+            .{ 0.0, 1.0, 0.0, 0.0 },
+            .{ 0.0, 0.0, 1.0, 0.0 },
+            .{ 0.0, 0.0, 0.0, 1.0 },
+        },
+        .offset = 15 * @sizeOf(i32),
+        .len = (2 * 5) - 1,
+    },
+},
+
+ang_rot_z: f32 = 0.0,
 
 //
 // Test buffer data
 //
 // currently MUST be synced with the renderer!
+// std140 layout required so it can be repurposed as a UBO
+const va_meshes_t = extern struct {
+    mat_model: [4][4]f32,
+    offset: u32,
+    offset_pad: [3]f32 = @splat(0.0),
+    len: u32,
+    len_pad: [3]f32 = @splat(0.0),
+};
 // std140 layout required so it can be repurposed as a UBO
 const va_main_t = extern struct {
     v: [3]f32,
@@ -41,21 +76,20 @@ const va_main = [_]va_main_t{
     .{ .v = .{ 0.0, 1.3, 0.0 }, .c = .{ 0.6, 0.6, 0.6 } },
 };
 const va_index = [_]i32{
-    // Cube, single strip
+    // [0] Cube, single strip
     0, 2, 4, 6, 7, 2, 3, 0, 1, 4, 5, 7, 1, 3, -1, //
-    //0, 1, 2, 3, -1, // -Z
-    //2, 3, 6, 7, -1, // +X
-    //4, 6, 5, 7, -1, // +Z
-    //4, 5, 0, 1, -1, // -X
-    //0, 2, 4, 6, -1, // -Y
-    //1, 5, 3, 7, -1, // +Y
-    //
 
-    // Downward triangle
-    8, 9, 10, -1, 10, 9, 8, -1, //
-    11, 12, 13, -1, 13, 12, 11, -1, //
-    //
+    // [15] Downward triangle
+    8, 9, 10, 8, -1, //
+    11, 12, 13, 11, -1, //
+    // [25]
 };
+comptime {
+    if (va_index.len != 25) {
+        @compileLog(va_index.len);
+        @compileError("unexpected va_index size!");
+    }
+}
 
 //
 // Interface
@@ -101,6 +135,7 @@ fn app_init(app: *@This(), init: std.process.Init) !void {
 }
 
 fn app_deinit(app: *@This()) void {
+    // TODO FIXME THERE IS A RACE CONDITION WHERE THE WRITER OR SOMETHING CAN GET CLOBBERED ON CHANGEOVER
     app.renderer_api_deinit();
 }
 
@@ -229,46 +264,72 @@ fn task_renderer_recv(app: *@This()) anyerror!void {
     }
 }
 
+fn allocate_my_buffer(app: *@This(), buffer_id: u16, size: usize) !void {
+    // Don't attempt to upload until we've initialised properly.
+    const r = app.renderer_api orelse return;
+    const namespace_id = r.namespace_id orelse return;
+
+    // If this fails, just return and we'll handle the complaint later.
+    // Otherwise we end up reporting an outright crash.
+    kame.write_msg_and_flush(r.writer.?, kame.msg_to_renderer_t, &.{
+        .buffer_allocate = .{
+            .buffer_id = buffer_id,
+            .namespace_id = namespace_id,
+            .size_bytes = @intCast(size),
+        },
+    }) catch return;
+}
+
 fn upload_my_buffer(app: *@This(), buffer_id: u16, offset: usize, src: []const u8) !void {
+    // Don't attempt to upload until we've initialised properly.
+    const r = app.renderer_api orelse return;
+    const namespace_id = r.namespace_id orelse return;
+
     var i: usize = 0;
     while (i < src.len) {
         // For simplicity, assume 32 KB chunks. TODO: Actually calculate the limit properly!
         const len = @min(src.len - i, 32 * 1024);
-        try kame.write_msg_and_flush(app.renderer_api.?.writer.?, kame.msg_to_renderer_t, &.{
+        // If this fails, just return and we'll handle the complaint later.
+        kame.write_msg_and_flush(r.writer.?, kame.msg_to_renderer_t, &.{
             .buffer_load = .{
                 .buffer_id = buffer_id,
-                .namespace_id = app.renderer_api.?.namespace_id.?,
+                .namespace_id = namespace_id,
                 .offset_bytes = @intCast(offset + i),
                 .data = src[i..][0..len],
             },
-        });
+        }) catch return;
         i += len;
     }
 }
 
 fn init_renderer_data(app: *@This()) !void {
-    const r = app.renderer_api orelse @panic("Tried to initialise renderer without any renderer data!");
-    const namespace_id = r.namespace_id orelse @panic("Tried to initialise renderer without a namespace ID!");
-    try kame.write_msg_and_flush(r.writer.?, kame.msg_to_renderer_t, &.{
-        .buffer_allocate = .{
-            .buffer_id = 1,
-            .namespace_id = namespace_id,
-            .size_bytes = @sizeOf(@TypeOf(va_main[0])) * va_main.len,
-        },
-    });
-    try kame.write_msg_and_flush(r.writer.?, kame.msg_to_renderer_t, &.{
-        .buffer_allocate = .{
-            .buffer_id = 2,
-            .namespace_id = namespace_id,
-            .size_bytes = @sizeOf(@TypeOf(va_index[0])) * va_index.len,
-        },
-    });
+    try app.allocate_my_buffer(1, @sizeOf(@TypeOf(va_main[0])) * va_main.len);
+    try app.allocate_my_buffer(2, @sizeOf(@TypeOf(va_index[0])) * va_index.len);
+    try app.allocate_my_buffer(3, @sizeOf(@TypeOf(app.va_meshes[0])) * app.va_meshes.len);
     try app.upload_my_buffer(1, 0, std.mem.sliceAsBytes(&va_main));
     try app.upload_my_buffer(2, 0, std.mem.sliceAsBytes(&va_index));
+    try app.upload_my_buffer(3, 0, std.mem.sliceAsBytes(&app.va_meshes));
 }
 
 fn app_tick(app: *@This()) !?u8 {
-    // TODO!
+    // Update
+    app.ang_rot_z = @mod(app.ang_rot_z + (3.141593 * 2.0 / 60.0 / 3.0), 3.141593 * 2.0);
+    {
+        // currently doing a Y axis rotation for testing
+        for (&app.va_meshes, 0..) |*mesh, idx| {
+            const ang = if (idx % 2 == 0) app.ang_rot_z else -app.ang_rot_z;
+            const sz = @sin(ang);
+            const cz = @cos(ang);
+            mesh.mat_model[2][2] = cz;
+            mesh.mat_model[0][2] = -sz;
+            mesh.mat_model[2][0] = sz;
+            mesh.mat_model[0][0] = cz;
+        }
+    }
+    try app.upload_my_buffer(3, 0, std.mem.sliceAsBytes(&app.va_meshes));
+
+    // Keep going!
     try app.io.sleep(.fromMicroseconds(1_000_000 / 60), .awake);
+
     return null;
 }

@@ -36,9 +36,8 @@ aq_timer: GL.query_ref_t = .none,
 // Current mapping:
 // 1: Main vertex data: []va_main_t
 // 2: Element index list: []u32/i32 (basically, all bits set is primitive restart and the rest is a real index)
+// 3: Mesh data: []va_meshes_t
 buffer_map: std.AutoHashMapUnmanaged(buffer_key_t, *buffer_t) = .empty,
-
-ang_rot_z: f32 = 0.0,
 
 mat_proj: [4][4]f32 = .{
     .{ @as(f32, sdl_state_t.screen_ylen) / @as(f32, sdl_state_t.screen_xlen), 0.0, 0.0, 0.0 },
@@ -97,7 +96,7 @@ pub const buffer_t = struct {
 
     // Shared
     data_shape_lock: Io.RwLock = .init,
-    data: ?[]u8 = null,
+    data: ?[]align(64) u8 = null,
     data_realloc_ctr: u64 = 0, // Advance by 1 if the data block has been reallocated
 
     // Protocol side
@@ -109,7 +108,7 @@ pub const buffer_t = struct {
     gl_obj: GL.buffer_ref_t = .none,
 
     pub fn allocate(buffer: *buffer_t, app: *app_t, io: Io, allocator: std.mem.Allocator, size: usize) !void {
-        const new_data = try allocator.alloc(u8, size);
+        const new_data = try allocator.alignedAlloc(u8, .@"64", size);
         errdefer allocator.free(new_data);
         const new_realloc_ctr = buffer.data_realloc_ctr + 1;
         try app.gl_queue.putOne(io, .{ .buffer_allocate = .{
@@ -227,6 +226,14 @@ pub const buffer_t = struct {
 };
 
 // std140 layout required so it can be repurposed as a UBO
+const va_meshes_t = extern struct {
+    mat_model: [4][4]f32,
+    offset: u32,
+    offset_pad: [3]f32 = @splat(0.0),
+    len: u32,
+    len_pad: [3]f32 = @splat(0.0),
+};
+// std140 layout required so it can be repurposed as a UBO
 const va_main_t = extern struct {
     v: [3]f32,
     vpad: [1]f32 = @splat(0.0),
@@ -245,8 +252,11 @@ fn on_gl_debug(source: GL.GLenum, typ: GL.GLenum, id: GL.GLuint, severity: GL.GL
 
 // TODO not hardcode this!
 const find_buffer_style_t = enum(u8) {
-    ///
+    /// Does this have a GL object?
     gl_allocated,
+    /// Does this have a local data buffer? WARNING: Keeps a shared lock enabled if it returns non-null!
+    data_allocated_keep_shared_lock,
+    /// Is this at least in the buffer map?
     map_allocated,
 };
 fn find_buffer(app: *app_t, namespace_id: u16, buffer_id: u16, style: find_buffer_style_t) ?*buffer_t {
@@ -259,6 +269,16 @@ fn find_buffer(app: *app_t, namespace_id: u16, buffer_id: u16, style: find_buffe
     switch (style) {
         .gl_allocated => if (opt_buffer) |buffer| {
             if (buffer.gl_obj == GL.buffer_ref_t.none) return null;
+        },
+        .data_allocated_keep_shared_lock => if (opt_buffer) |buffer| {
+            buffer.data_shape_lock.lockShared(app.io) catch return null;
+            if (buffer.data == null) {
+                buffer.data_shape_lock.unlockShared(app.io);
+                return null;
+            } else {
+                //
+                return buffer;
+            }
         },
         .map_allocated => {},
     }
@@ -448,6 +468,11 @@ pub fn app_tick(app: *app_t) !?u8 {
             const namespace_id: u16 = 1;
             const buffer_main = app.find_buffer(namespace_id, 1, .gl_allocated) orelse break :skip_draw;
             const buffer_index = app.find_buffer(namespace_id, 2, .gl_allocated) orelse break :skip_draw;
+            const buffer_meshes = app.find_buffer(namespace_id, 3, .data_allocated_keep_shared_lock) orelse break :skip_draw;
+            defer buffer_meshes.data_shape_lock.unlockShared(app.io);
+            // TODO: FIXME: This will screw up and become non-atomic once we start updating more data over the network!
+            const va_meshes_buf = buffer_meshes.data.?; // This should exist as we have a lock on it!
+            const va_meshes = std.mem.bytesAsSlice(va_meshes_t, va_meshes_buf[0 .. @sizeOf(va_meshes_t) * @divFloor(va_meshes_buf.len, @sizeOf(va_meshes_t))]);
 
             // Prepare VAOs
             {
@@ -470,32 +495,20 @@ pub fn app_tick(app: *app_t) !?u8 {
                 defer GL.UseProgram(.none);
                 GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_proj")), 1, .FALSE, @ptrCast(&app.mat_proj));
                 GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_view")), 1, .FALSE, @ptrCast(&app.mat_view));
-                GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_model")), 1, .FALSE, @ptrCast(&app.mat_model));
-                GL.Uniform1f(@intCast(GL.GetUniformLocation(app.sprog_test, "u_ang_rot_z")), app.ang_rot_z);
 
                 GL.BindVertexArray(app.vao_main);
                 defer GL.BindVertexArray(.none);
                 GL.BindBuffer(.element_array, buffer_index.gl_obj);
                 defer GL.BindBuffer(.element_array, .none);
-                if (GL.GetError() != .none) return error.Shit;
-                GL.DrawElements(.triangle_strip, @intCast(@divFloor(buffer_index.p_size, @sizeOf(GL.GLint))), .unsigned_int, 0);
+                for (va_meshes) |*mesh| {
+                    GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_model")), 1, .FALSE, @ptrCast(&mesh.mat_model));
+                    GL.DrawElements(.triangle_strip, @intCast(mesh.len), .unsigned_int, @intCast(mesh.offset));
+                }
             }
         }
     }
     try app.sdl.send_frame();
     if (GL.GetError() != .none) return error.FailedAtEnd;
-
-    // Update
-    app.ang_rot_z = @mod(app.ang_rot_z + (3.141593 * 2.0 / 60.0 / 3.0), 3.141593 * 2.0);
-    {
-        // currently doing a Y axis rotation for testing
-        const sz = @sin(app.ang_rot_z);
-        const cz = @cos(app.ang_rot_z);
-        app.mat_model[2][2] = cz;
-        app.mat_model[0][2] = -sz;
-        app.mat_model[2][0] = sz;
-        app.mat_model[0][0] = cz;
-    }
 
     // Handle SDL events
     {
