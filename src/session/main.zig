@@ -6,6 +6,8 @@ const Io = std.Io;
 
 const kame = @import("kame");
 
+const app_t = @This();
+
 //
 // Variables
 //
@@ -97,10 +99,10 @@ comptime {
 //
 // Interface
 //
-var app_data: @This() = undefined;
+var app_data: app_t = undefined;
 const app_interface_t = kame.supervised_app_t(.{
     .type_id = .session,
-    .app_t = @This(),
+    .app_t = app_t,
     // TODO: Protocols!
     .msg_from_client_t = struct {},
     .msg_to_client_t = struct {},
@@ -133,23 +135,23 @@ pub fn main(init: std.process.Init) !u8 {
     return try app_interface.run(init);
 }
 
-fn app_init(app: *@This(), sa: *app_interface_t, init: std.process.Init) !void {
+fn app_init(app: *app_t, sa: *app_interface_t, init: std.process.Init) !void {
     app.* = .{
         .io = init.io,
         .sa = sa,
     };
 }
 
-fn app_post_init(app: *@This()) !void {
+fn app_post_init(app: *app_t) !void {
     _ = app; // Announce ready once we connect
 }
 
-fn app_deinit(app: *@This()) void {
+fn app_deinit(app: *app_t) void {
     // TODO FIXME THERE IS A RACE CONDITION WHERE THE WRITER OR SOMETHING CAN GET CLOBBERED ON CHANGEOVER
     app.renderer_api_deinit();
 }
 
-fn renderer_api_deinit(app: *@This()) void {
+fn renderer_api_deinit(app: *app_t) void {
     if (app.renderer_api) |*r| {
         defer app.renderer_api = null;
         // Close this so the thread knows to clean up
@@ -174,7 +176,7 @@ fn renderer_api_deinit(app: *@This()) void {
     }
 }
 
-fn app_on_client_upsert(app: *@This(), node_id: u16, tcp_server_port: u16, type_id: []const u8) anyerror!void {
+fn app_on_client_upsert(app: *app_t, node_id: u16, tcp_server_port: u16, type_id: []const u8) anyerror!void {
     log.debug("upsert {d} {d} \"{s}\"", .{ node_id, tcp_server_port, type_id });
     if (std.mem.eql(u8, type_id, "renderer")) {
         log.info("found renderer at node ID {d}, TCP port {d}", .{ node_id, tcp_server_port });
@@ -231,7 +233,36 @@ fn app_on_client_upsert(app: *@This(), node_id: u16, tcp_server_port: u16, type_
     }
 }
 
-fn task_renderer_recv(app: *@This()) anyerror!void {
+fn renderer_client_on_msg(app: *app_t, msg: *const kame.msg_from_renderer_t) anyerror!void {
+    switch (msg.*) {
+        .namespace_request_result => |nres| {
+            if (app.renderer_api.?.namespace_request_cookie) |expected_cookie| {
+                if (nres.query_cookie != expected_cookie) {
+                    log.err("got namespace_request_result with incorrect cookie", .{});
+                    return error.ProtocolViolation;
+                }
+                if (app.renderer_api.?.namespace_id) |expected_namespace| {
+                    // Handle any duplicates
+                    if (nres.namespace_id != expected_namespace) {
+                        log.err("got duplicate namespace_request_result with different namespace", .{});
+                        return error.ProtocolViolation;
+                    }
+                } else {
+                    // Initialise everything!
+                    app.renderer_api.?.namespace_id = nres.namespace_id;
+                    try app.init_renderer_data();
+                    // Announce ready!
+                    try app.sa.announce_ready();
+                }
+            } else {
+                log.err("got unexpected namespace_request_result", .{});
+                return error.ProtocolViolation;
+            }
+        },
+    }
+}
+
+fn task_renderer_recv(app: *app_t) anyerror!void {
     log.info("renderer recv thread started", .{});
     defer log.info("renderer recv thread stopped", .{});
     var proto_recv_buf: [2 + 0xFFFF]u8 = undefined;
@@ -245,38 +276,11 @@ fn task_renderer_recv(app: *@This()) anyerror!void {
         var msg: kame.msg_from_renderer_t = undefined;
         try kame.read_any(&msg_reader, @TypeOf(msg), true, &msg);
         log.debug("renderer msg: {any}", .{msg});
-
-        switch (msg) {
-            .namespace_request_result => |nres| {
-                //
-                if (app.renderer_api.?.namespace_request_cookie) |expected_cookie| {
-                    if (nres.query_cookie != expected_cookie) {
-                        log.err("got namespace_request_result with incorrect cookie", .{});
-                        return error.ProtocolViolation;
-                    }
-                    if (app.renderer_api.?.namespace_id) |expected_namespace| {
-                        // Handle any duplicates
-                        if (nres.namespace_id != expected_namespace) {
-                            log.err("got duplicate namespace_request_result with different namespace", .{});
-                            return error.ProtocolViolation;
-                        }
-                    } else {
-                        // Initialise everything!
-                        app.renderer_api.?.namespace_id = nres.namespace_id;
-                        try app.init_renderer_data();
-                        // Announce ready!
-                        try app.sa.announce_ready();
-                    }
-                } else {
-                    log.err("got unexpected namespace_request_result", .{});
-                    return error.ProtocolViolation;
-                }
-            },
-        }
+        try app.renderer_client_on_msg(&msg);
     }
 }
 
-fn allocate_my_buffer(app: *@This(), buffer_id: u16, size: usize) !void {
+fn allocate_my_buffer(app: *app_t, buffer_id: u16, size: usize) !void {
     // Don't attempt to upload until we've initialised properly.
     const r = app.renderer_api orelse return;
     const namespace_id = r.namespace_id orelse return;
@@ -292,7 +296,7 @@ fn allocate_my_buffer(app: *@This(), buffer_id: u16, size: usize) !void {
     }) catch return;
 }
 
-fn upload_my_buffer(app: *@This(), buffer_id: u16, offset: usize, src: []const u8) !void {
+fn upload_my_buffer(app: *app_t, buffer_id: u16, offset: usize, src: []const u8) !void {
     // Don't attempt to upload until we've initialised properly.
     const r = app.renderer_api orelse return;
     const namespace_id = r.namespace_id orelse return;
@@ -314,7 +318,7 @@ fn upload_my_buffer(app: *@This(), buffer_id: u16, offset: usize, src: []const u
     }
 }
 
-fn init_renderer_data(app: *@This()) !void {
+fn init_renderer_data(app: *app_t) !void {
     try app.allocate_my_buffer(1, @sizeOf(@TypeOf(va_main[0])) * va_main.len);
     try app.allocate_my_buffer(2, @sizeOf(@TypeOf(va_index[0])) * va_index.len);
     try app.allocate_my_buffer(3, @sizeOf(@TypeOf(app.va_meshes[0])) * app.va_meshes.len);
@@ -323,7 +327,7 @@ fn init_renderer_data(app: *@This()) !void {
     try app.upload_my_buffer(3, 0, std.mem.sliceAsBytes(&app.va_meshes));
 }
 
-fn app_tick(app: *@This()) !?u8 {
+fn app_tick(app: *app_t) !?u8 {
     // Update
     app.ang_rot_z = @mod(app.ang_rot_z + (3.141593 * 2.0 / 60.0 / 3.0), 3.141593 * 2.0);
     {
