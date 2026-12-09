@@ -288,6 +288,19 @@ pub var EndTransformFeedback: *const fn () callconv(.c) void = undefined;
 pub var PauseTransformFeedback: *const fn () callconv(.c) void = undefined;
 pub var ResumeTransformFeedback: *const fn () callconv(.c) void = undefined;
 
+// GLES3.0 3.6.1 Basic Polygon Rasterization
+pub const front_face_t = enum(GLenum) {
+    ccw = C.GL_CCW,
+    cw = C.GL_CW,
+};
+pub const cull_face_t = enum(GLenum) {
+    front = C.GL_FRONT,
+    back = C.GL_BACK,
+    front_and_back = C.GL_FRONT_AND_BACK,
+};
+pub var FrontFace: *const fn (front_face_t) callconv(.c) void = undefined;
+pub var CullFace: *const fn (cull_face_t) callconv(.c) void = undefined;
+
 // GLES3.0 4.2.3 Clearing the Buffers
 pub const clear_mask_t = packed struct(GLbitfield) {
     v: GLbitfield,
