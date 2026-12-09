@@ -11,19 +11,65 @@ const GL = @import("GL.zig");
 
 const sdl_state_t = @import("sdl_state_t.zig");
 
+//const znear = 3.96; // 2cm - TODO: Use this once I've found out how to get the depth range to behave
+const znear = 0.02; // 2cm
+const zfar = 200.0; // 200m
+// 10^4 difference
+
+const app_t = @This();
+
 //
 // Variables
 //
+allocator: std.mem.Allocator,
 io: Io,
 sdl: sdl_state_t,
+
+gl_queue_buf: [2048]gl_msg_t = undefined,
+gl_queue: Io.Queue(gl_msg_t) = undefined,
+
+sprog_test: GL.program_ref_t = .none,
+vao_main: GL.vao_ref_t = .none,
+aq_timer: GL.query_ref_t = .none,
+buffer_main: buffer_t = .init,
+buffer_index: buffer_t = .init,
+ang_rot_z: f32 = 0.0,
+
+mat_proj: [4][4]f32 = .{
+    .{ @as(f32, sdl_state_t.screen_ylen) / @as(f32, sdl_state_t.screen_xlen), 0.0, 0.0, 0.0 },
+    .{ 0.0, 1.0, 0.0, 0.0 },
+    .{ 0.0, 0.0, zfar / (znear - zfar), -1.0 },
+    .{ 0.0, 0.0, (znear * zfar) / (znear - zfar), 0.0 },
+},
+mat_view: [4][4]f32 = .{
+    .{ 1.0, 0.0, 0.0, 0.0 },
+    .{ 0.0, 1.0, 0.0, 0.0 },
+    .{ 0.0, 0.0, 1.0, 0.0 },
+    .{ 1.0, -1.7, -5.0, 1.0 },
+},
+mat_model: [4][4]f32 = .{
+    .{ 1.0, 0.0, 0.0, 0.0 },
+    .{ 0.0, 1.0, 0.0, 0.0 },
+    .{ 0.0, 0.0, 1.0, 0.0 },
+    .{ 0.0, 0.0, 0.0, 1.0 },
+},
+
+//
+// Renderer control queue
+//
+const gl_msg_t = union(enum) {
+    buffer_alloc: buffer_t.gl_msg_buffer_alloc_t,
+    buffer_delete: buffer_t.gl_msg_buffer_delete_t,
+    buffer_load: buffer_t.gl_msg_buffer_load_t,
+};
 
 //
 // Interface
 //
-var app_data: @This() = undefined;
+var app_data: app_t = undefined;
 const app_interface_t = kame.supervised_app_t(.{
     .type_id = .renderer,
-    .app_t = @This(),
+    .app_t = app_t,
     .msg_from_client_t = kame.msg_to_renderer_t,
     .msg_to_client_t = kame.msg_from_renderer_t,
 });
@@ -41,16 +87,145 @@ pub fn main(init: std.process.Init) !u8 {
     return try app_interface.run(init);
 }
 
-var sprog_test: GL.program_ref_t = .none;
-var vbo_main: GL.buffer_ref_t = .none;
-var vbo_index: GL.buffer_ref_t = .none;
+pub const buffer_t = struct {
+    pub const init: @This() = .{};
+
+    // Shared
+    data_shape_lock: Io.RwLock = .init,
+    data: ?[]u8 = null,
+    data_realloc_ctr: u64 = 0, // Advance by 1 if the data block has been reallocated
+
+    // Protocol side
+    p_size: usize = 0,
+    p_gl_obj_will_be_valid: bool = false,
+
+    // Renderer side
+    gl_obj: GL.buffer_ref_t = .none,
+
+    pub fn alloc(buffer: *buffer_t, app: *app_t, io: Io, allocator: std.mem.Allocator, size: usize) !void {
+        const new_data = try allocator.alloc(u8, size);
+        errdefer allocator.free(new_data);
+        const new_realloc_ctr = buffer.data_realloc_ctr + 1;
+        try app.gl_queue.putOne(io, .{ .buffer_alloc = .{
+            .buffer = buffer,
+            .size = size,
+        } });
+        errdefer @compileError("no errors allowed past this point");
+        {
+            buffer.data_shape_lock.lockUncancelable(io);
+            defer buffer.data_shape_lock.unlock(io);
+            if (buffer.data) |old_data| {
+                defer buffer.data = null;
+                allocator.free(old_data);
+            }
+            buffer.data = new_data;
+            buffer.data_realloc_ctr = new_realloc_ctr;
+            buffer.p_size = size;
+        }
+        buffer.p_gl_obj_will_be_valid = true;
+    }
+    pub const gl_msg_buffer_alloc_t = struct {
+        buffer: *buffer_t,
+        size: usize,
+
+        pub fn handle(d: *const @This(), io: Io) anyerror!void {
+            _ = io;
+            if (d.buffer.gl_obj == GL.buffer_ref_t.none) {
+                GL.GenBuffers(1, @ptrCast(&d.buffer.gl_obj));
+            }
+            // Use something unlikely to be in use
+            GL.BindBuffer(.copy_write, d.buffer.gl_obj);
+            defer GL.BindBuffer(.copy_write, .none);
+            // For now, everything is .dynamic_draw
+            GL.BufferData(.copy_write, @intCast(d.size), null, .dynamic_draw);
+        }
+    };
+
+    pub fn delete(buffer: *buffer_t, app: *app_t, io: Io, allocator: std.mem.Allocator) void {
+        if (buffer.p_gl_obj_will_be_valid) {
+            defer buffer.p_gl_obj_will_be_valid = false;
+            app.gl_queue.putOne(io, .{ .buffer_delete = .{ .buffer = buffer } }) catch {};
+        }
+
+        {
+            buffer.data_shape_lock.lockUncancelable(io);
+            defer buffer.data_shape_lock.unlock(io);
+            if (buffer.data) |data| {
+                defer buffer.data = null;
+                allocator.free(data);
+            }
+        }
+    }
+    pub const gl_msg_buffer_delete_t = struct {
+        buffer: *buffer_t,
+
+        pub fn handle(d: *const @This(), io: Io) anyerror!void {
+            _ = io;
+            if (d.buffer.gl_obj != GL.buffer_ref_t.none) {
+                defer d.buffer.gl_obj = .none;
+                GL.DeleteBuffers(1, @ptrCast(&d.buffer.gl_obj));
+            }
+        }
+    };
+
+    pub fn load(buffer: *buffer_t, app: *app_t, io: Io, offset: usize, src: []const u8) !void {
+        try buffer.data_shape_lock.lockShared(io);
+        defer buffer.data_shape_lock.unlockShared(io);
+        if (buffer.data) |dst| {
+            // Ensure 0 <= offset <= offset + src.len <= buffer.size
+            if (offset > dst.len) return error.DataOutOfRange;
+            if (src.len > dst.len - offset) return error.DataOutOfRange;
+
+            // Copy data
+            @memcpy(dst[offset..][0..src.len], src);
+
+            // Upload data
+            try app.gl_queue.putOne(io, .{ .buffer_load = .{
+                .buffer = buffer,
+                .offset = offset,
+                .size = src.len,
+                .realloc_ctr = buffer.data_realloc_ctr,
+            } });
+        } else {
+            return error.Unallocated;
+        }
+    }
+    pub const gl_msg_buffer_load_t = struct {
+        buffer: *buffer_t,
+        offset: usize,
+        size: usize,
+        realloc_ctr: u64,
+
+        pub fn handle(d: *const @This(), io: Io) anyerror!void {
+            {
+                try d.buffer.data_shape_lock.lockShared(io);
+                defer d.buffer.data_shape_lock.unlockShared(io);
+                // If the expected data buffer has changed, ignore this command.
+                if (d.realloc_ctr != d.buffer.data_realloc_ctr) {
+                    return;
+                }
+                if (d.buffer.data) |src| {
+                    // Use something unlikely to be in use
+                    GL.BindBuffer(.copy_write, d.buffer.gl_obj);
+                    defer GL.BindBuffer(.copy_write, .none);
+                    const slice: []const u8 = src[d.offset..][0..d.size];
+                    GL.BufferSubData(.copy_write, @intCast(d.offset), @intCast(slice.len), slice.ptr);
+                } else {
+                    return error.Unallocated;
+                }
+            }
+        }
+    };
+};
+
 // std140 layout required so it can be repurposed as a UBO
-const va_main = [_](extern struct {
+const va_main_t = extern struct {
     v: [3]f32,
     vpad: [1]f32 = @splat(0.0),
     c: [3]f32,
     cpad: [1]f32 = @splat(0.0),
-}){
+};
+const va_main = [_]va_main_t{
     .{ .v = .{ -1.0, -1.0, -1.0 }, .c = .{ 1.0, 0.0, 0.0 } },
     .{ .v = .{ -1.0, 1.0, -1.0 }, .c = .{ 0.0, 0.0, 1.0 } },
     .{ .v = .{ 1.0, -1.0, -1.0 }, .c = .{ 0.0, 1.0, 0.0 } },
@@ -65,38 +240,9 @@ const va_index = [_]i32{
     2, 3, 6, 7, 6, 3, // +X
     4, 6, 5, 7, 5, 6, // +Z
     4, 5, 0, 1, 0, 5, // -X
-    0, 2, 4, 6, 4, 2, // +Y
+    0, 2, 4, 6, 4, 2, // -Y
     1, 5, 3, 7, 3, 5, // +Y
 };
-var vao_main: GL.vao_ref_t = .none;
-var vao_empty: GL.vao_ref_t = .none;
-
-var aq_timer: GL.query_ref_t = .none;
-
-//const znear = 3.96; // 2cm - TODO: Use this once I've found out how to get the depth range to behave
-const znear = 0.02; // 2cm
-const zfar = 200.0; // 200m
-// 10^4 difference
-var mat_proj = [4][4]f32{
-    .{ @as(f32, sdl_state_t.screen_ylen) / @as(f32, sdl_state_t.screen_xlen), 0.0, 0.0, 0.0 },
-    .{ 0.0, 1.0, 0.0, 0.0 },
-    .{ 0.0, 0.0, zfar / (znear - zfar), -1.0 },
-    .{ 0.0, 0.0, (znear * zfar) / (znear - zfar), 0.0 },
-};
-var mat_view = [4][4]f32{
-    .{ 1.0, 0.0, 0.0, 0.0 },
-    .{ 0.0, 1.0, 0.0, 0.0 },
-    .{ 0.0, 0.0, 1.0, 0.0 },
-    .{ 1.0, -1.7, -5.0, 1.0 },
-};
-var mat_model = [4][4]f32{
-    .{ 1.0, 0.0, 0.0, 0.0 },
-    .{ 0.0, 1.0, 0.0, 0.0 },
-    .{ 0.0, 0.0, 1.0, 0.0 },
-    .{ 0.0, 0.0, 0.0, 1.0 },
-};
-
-var ang_rot_z: f32 = 0.0;
 
 fn on_gl_debug(source: GL.GLenum, typ: GL.GLenum, id: GL.GLuint, severity: GL.GLenum, length: GL.GLsizei, message: [*:0]const u8, ud: ?*const anyopaque) callconv(.c) void {
     _ = source;
@@ -107,7 +253,7 @@ fn on_gl_debug(source: GL.GLenum, typ: GL.GLenum, id: GL.GLuint, severity: GL.GL
     log.debug("GL: {s}", .{@as([]const u8, message[0..@intCast(length)])});
 }
 
-fn app_on_msg_from_client(app: *@This(), client: *app_interface_t.client_t, msg: *const kame.msg_to_renderer_t) anyerror!void {
+fn app_on_msg_from_client(app: *app_t, client: *app_interface_t.client_t, msg: *const kame.msg_to_renderer_t) anyerror!void {
     _ = app;
     log.debug("msg from handler: {any}", .{msg});
     switch (msg.*) {
@@ -125,13 +271,36 @@ fn app_on_msg_from_client(app: *@This(), client: *app_interface_t.client_t, msg:
     }
 }
 
-pub fn app_init(app: *@This(), init: std.process.Init) !void {
+pub fn yield_gl_queue(app: *app_t) !void {
+    try app.gl_queue.putOne(app.io, .yield);
+}
+
+fn pump_gl_queue(app: *app_t) !void {
+    // Process a few at a time
+    var msg_buf: [16]gl_msg_t = undefined;
+    while (true) {
+        const msg_count = try app.gl_queue.get(app.io, &msg_buf, 0);
+        if (msg_count == 0) return;
+        for (msg_buf[0..msg_count]) |*msg| {
+            switch (msg.*) {
+                inline else => |*d| try d.handle(app.io),
+            }
+        }
+    }
+}
+
+pub fn app_init(app: *app_t, init: std.process.Init) !void {
     app.* = .{
         .io = init.io,
+        .allocator = init.gpa,
         .sdl = undefined, // FILLED IN BELOW
     };
     app.sdl = try sdl_state_t.init();
     errdefer app.sdl.deinit();
+
+    // Set up our renderer thread command queue
+    app.gl_queue = .init(&app.gl_queue_buf);
+    errdefer app.gl_queue.close(app.io);
 
     // Set up our OpenGL wrapper
     try GL.init_wrapper();
@@ -140,7 +309,7 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
     GL.DebugMessageCallback(on_gl_debug, null);
 
     // Compile and link a shader program
-    sprog_test = try compile_shader_program(.{
+    app.sprog_test = try compile_shader_program(.{
         .common =
         \\#version 300 es
         \\#define vertex_max_count 256
@@ -168,42 +337,31 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
         \\}
         ,
     });
-    errdefer GL.DeleteProgram(sprog_test);
+    errdefer GL.DeleteProgram(app.sprog_test);
 
-    // Set up VBOs (actually used as UBOs in the raytracer)
-    var vbos: [2]GL.buffer_ref_t = @splat(.none);
-    GL.GenBuffers(@intCast(vbos.len), &vbos);
-    errdefer GL.DeleteBuffers(@intCast(vbos.len), &vbos);
-    vbo_main = vbos[0];
-    vbo_index = vbos[1];
-    {
-        GL.BindBuffer(.array, vbo_main);
-        defer GL.BindBuffer(.array, .none);
-        GL.BufferData(.array, @sizeOf(@TypeOf(va_main[0])) * va_main.len, &va_main, .static_draw);
-    }
-    {
-        GL.BindBuffer(.element_array, vbo_index);
-        defer GL.BindBuffer(.element_array, .none);
-        GL.BufferData(.element_array, @sizeOf(@TypeOf(va_index[0])) * va_index.len, &va_index, .static_draw);
-    }
+    // Set up VBOs
+    try app.buffer_main.alloc(app, app.io, app.allocator, @sizeOf(@TypeOf(va_main[0])) * va_main.len);
+    try app.buffer_main.load(app, app.io, 0, std.mem.sliceAsBytes(&va_main));
+    try app.buffer_index.alloc(app, app.io, app.allocator, @sizeOf(@TypeOf(va_index[0])) * va_index.len);
+    try app.buffer_index.load(app, app.io, 0, std.mem.sliceAsBytes(&va_index));
+    try pump_gl_queue(app);
 
     // Set up VAOs
-    var vaos: [2]GL.vao_ref_t = @splat(.none);
+    var vaos: [1]GL.vao_ref_t = @splat(.none);
     GL.GenVertexArrays(@intCast(vaos.len), &vaos);
     errdefer GL.DeleteVertexArrays(@intCast(vaos.len), &vaos);
-    vao_main = vaos[0];
-    vao_empty = vaos[1];
+    app.vao_main = vaos[0];
     {
-        GL.BindVertexArray(vao_main);
+        GL.BindVertexArray(app.vao_main);
         defer GL.BindVertexArray(.none);
 
         {
-            GL.BindBuffer(.array, vbo_main);
+            GL.BindBuffer(.array, app.buffer_main.gl_obj);
             defer GL.BindBuffer(.array, .none);
-            GL.VertexAttribPointer(@intCast(GL.GetAttribLocation(sprog_test, "i_std_position")), 3, .float, .FALSE, @sizeOf(@TypeOf(va_main[0])), @intFromPtr(&@as(*allowzero @TypeOf(va_main[0]), @ptrFromInt(0)).v));
-            GL.EnableVertexAttribArray(@intCast(GL.GetAttribLocation(sprog_test, "i_std_position")));
-            GL.VertexAttribPointer(@intCast(GL.GetAttribLocation(sprog_test, "i_color")), 3, .float, .FALSE, @sizeOf(@TypeOf(va_main[0])), @intFromPtr(&@as(*allowzero @TypeOf(va_main[0]), @ptrFromInt(0)).c));
-            GL.EnableVertexAttribArray(@intCast(GL.GetAttribLocation(sprog_test, "i_color")));
+            GL.VertexAttribPointer(@intCast(GL.GetAttribLocation(app.sprog_test, "i_std_position")), 3, .float, .FALSE, @sizeOf(@TypeOf(va_main[0])), @intFromPtr(&@as(*allowzero @TypeOf(va_main[0]), @ptrFromInt(0)).v));
+            GL.EnableVertexAttribArray(@intCast(GL.GetAttribLocation(app.sprog_test, "i_std_position")));
+            GL.VertexAttribPointer(@intCast(GL.GetAttribLocation(app.sprog_test, "i_color")), 3, .float, .FALSE, @sizeOf(@TypeOf(va_main[0])), @intFromPtr(&@as(*allowzero @TypeOf(va_main[0]), @ptrFromInt(0)).c));
+            GL.EnableVertexAttribArray(@intCast(GL.GetAttribLocation(app.sprog_test, "i_color")));
         }
     }
 
@@ -211,18 +369,28 @@ pub fn app_init(app: *@This(), init: std.process.Init) !void {
     var aqs: [1]GL.query_ref_t = @splat(.none);
     GL.GenQueries(@intCast(aqs.len), &aqs);
     errdefer GL.DeleteQueries(@intCast(aqs.len), &aqs);
-    aq_timer = aqs[0];
+    app.aq_timer = aqs[0];
 
     if (GL.GetError() != .none) return error.FailedSetup;
 }
 
-pub fn app_deinit(app: *@This()) void {
-    GL.DeleteProgram(sprog_test);
+pub fn app_deinit(app: *app_t) void {
+    GL.DeleteProgram(app.sprog_test);
+
+    inline for (&.{
+        &app.buffer_index,
+        &app.buffer_main,
+    }) |buffer| {
+        buffer.delete(app, app.io, app.allocator);
+        app.pump_gl_queue() catch |e| {
+            log.err("error while pumping GL command queue at end: {}", .{e});
+        };
+    }
 
     app.sdl.deinit();
 }
 
-pub fn app_tick(app: *@This()) !?u8 {
+pub fn app_tick(app: *app_t) !?u8 {
     // Put something onto the screen
     GL.Enable(.depth_test);
     defer GL.Disable(.depth_test);
@@ -231,18 +399,18 @@ pub fn app_tick(app: *@This()) !?u8 {
     GL.ClearColor(0.5, 0.0, 0.3, 0.0);
     GL.Clear(.mask(&.{ .color, .depth, .stencil }));
     {
-        GL.BeginQuery(.time_elapsed, aq_timer);
+        GL.BeginQuery(.time_elapsed, app.aq_timer);
         defer GL.EndQuery(.time_elapsed);
-        GL.UseProgram(sprog_test);
+        GL.UseProgram(app.sprog_test);
         defer GL.UseProgram(.none);
-        GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test, "u_mat_proj")), 1, .FALSE, @ptrCast(&mat_proj));
-        GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test, "u_mat_view")), 1, .FALSE, @ptrCast(&mat_view));
-        GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(sprog_test, "u_mat_model")), 1, .FALSE, @ptrCast(&mat_model));
-        GL.Uniform1f(@intCast(GL.GetUniformLocation(sprog_test, "u_ang_rot_z")), ang_rot_z);
+        GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_proj")), 1, .FALSE, @ptrCast(&app.mat_proj));
+        GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_view")), 1, .FALSE, @ptrCast(&app.mat_view));
+        GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_model")), 1, .FALSE, @ptrCast(&app.mat_model));
+        GL.Uniform1f(@intCast(GL.GetUniformLocation(app.sprog_test, "u_ang_rot_z")), app.ang_rot_z);
 
-        GL.BindVertexArray(vao_main);
+        GL.BindVertexArray(app.vao_main);
         defer GL.BindVertexArray(.none);
-        GL.BindBuffer(.element_array, vbo_index);
+        GL.BindBuffer(.element_array, app.buffer_index.gl_obj);
         defer GL.BindBuffer(.element_array, .none);
         if (GL.GetError() != .none) return error.Shit;
         GL.DrawElements(.triangles, @intCast(va_index.len), .unsigned_int, 0);
@@ -251,15 +419,15 @@ pub fn app_tick(app: *@This()) !?u8 {
     if (GL.GetError() != .none) return error.FailedAtEnd;
 
     // Update
-    ang_rot_z = @mod(ang_rot_z + (3.141593 * 2.0 / 60.0 / 3.0), 3.141593 * 2.0);
+    app.ang_rot_z = @mod(app.ang_rot_z + (3.141593 * 2.0 / 60.0 / 3.0), 3.141593 * 2.0);
     {
         // currently doing a Y axis rotation for testing
-        const sz = @sin(ang_rot_z);
-        const cz = @cos(ang_rot_z);
-        mat_model[2][2] = cz;
-        mat_model[0][2] = -sz;
-        mat_model[2][0] = sz;
-        mat_model[0][0] = cz;
+        const sz = @sin(app.ang_rot_z);
+        const cz = @cos(app.ang_rot_z);
+        app.mat_model[2][2] = cz;
+        app.mat_model[0][2] = -sz;
+        app.mat_model[2][0] = sz;
+        app.mat_model[0][0] = cz;
     }
 
     // Handle SDL events
@@ -284,10 +452,10 @@ pub fn app_tick(app: *@This()) !?u8 {
     // Sync previous value
     {
         var avail: GL.GLuint = C.GL_FALSE;
-        GL.GetQueryObjectuiv(aq_timer, .query_result_available, &avail);
+        GL.GetQueryObjectuiv(app.aq_timer, .query_result_available, &avail);
         if (avail == C.GL_TRUE) {
             var elapsed: GL.GLuint = 0;
-            GL.GetQueryObjectuiv(aq_timer, .query_result, &elapsed);
+            GL.GetQueryObjectuiv(app.aq_timer, .query_result, &elapsed);
             //log.debug("time: {d:>10}", .{elapsed});
         }
     }
