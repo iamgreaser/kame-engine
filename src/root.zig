@@ -369,7 +369,7 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
                 var msg_reader = Io.Reader.fixed(rawmsg);
                 var msg: options.msg_from_client_t = undefined;
                 try read_any(&msg_reader, @TypeOf(msg), true, &msg);
-                app_log.debug("msg: {any}", .{msg});
+                //app_log.debug("msg: {any}", .{msg});
                 if (sa.vtable.app_on_msg_from_client) |f| try f(sa.app, client, &msg);
             }
         }

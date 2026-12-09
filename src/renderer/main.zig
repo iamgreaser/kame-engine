@@ -251,7 +251,6 @@ fn find_buffer(app: *app_t, namespace_id: u16, buffer_id: u16) ?*buffer_t {
 }
 
 fn app_on_msg_from_client(app: *app_t, client: *app_interface_t.client_t, msg: *const kame.msg_to_renderer_t) anyerror!void {
-    log.debug("msg from handler: {any}", .{msg});
     switch (msg.*) {
         .namespace_request => |nreq| {
             log.info("namespace request, aiming for old namespace ID {d}", .{nreq.old_namespace_id});
@@ -279,7 +278,10 @@ fn app_on_msg_from_client(app: *app_t, client: *app_interface_t.client_t, msg: *
                 try buffer.load(app, app.io, bload.offset_bytes, bload.data);
             }
         },
-        else => {}, // TODO!
+
+        .namespace_delete => {
+            log.warn("TODO: msg from handler: {any}", .{msg});
+        },
     }
 }
 
