@@ -98,8 +98,12 @@ pub fn build(b: *std.Build) void {
     doc_wake_run.step.dependOn(doc_build_step);
     doc_wake_step.dependOn(&doc_wake_run.step);
 
-    // By default, run tests and build documentation, and reload mupdf instances
+    // Run tests by default
     b.default_step.dependOn(test_step);
-    b.default_step.dependOn(doc_build_step);
-    b.default_step.dependOn(doc_wake_step);
+
+    // Full set: Build documentation and reload mupdf instances
+    const all_step = b.step("all", "test + build + livedocs");
+    all_step.dependOn(test_step);
+    all_step.dependOn(b.default_step);
+    all_step.dependOn(doc_wake_step);
 }
