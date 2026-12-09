@@ -77,7 +77,8 @@ const va_main = [_]va_main_t{
 };
 const va_index = [_]i32{
     // [0] Cube, single strip
-    0, 2, 4, 6, 7, 2, 3, 0, 1, 4, 5, 7, 1, 3, -1, //
+    //0, 2, 4, 6, 7, 2, 3, 0, 1, 4, 5, 7, 1, 3, -1, // first attempt, kinda ugly
+    4, 6, 7, 2, 3, 1, 7, 5, 4, 1, 0, 2, 4, 6, -1, // this one's cyclic! and looks somewhat pretty?
 
     // [15] Downward triangle
     8, 9, 10, 8, -1, //
