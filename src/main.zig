@@ -188,6 +188,7 @@ pub const supervised_task_t = struct {
     child_stdin: ?Io.File = null,
     child_stdout: ?Io.File = null,
     got_ready: bool = false,
+    needs_reload: std.atomic.Value(bool) = .init(false),
     thread_spawn_wait: ?Io.Future(void) = null,
     stdin_writer_buf: [2 + 0xFFFF]u8 = undefined,
     stdin_writer_obj: ?Io.File.Writer = null,
@@ -312,7 +313,13 @@ pub const supervised_task_t = struct {
     fn task_spawn_wait(svt: *supervised_task_t, io: Io) void {
         var exit_status: exit_status_t = .startup_failed;
         defer svt.response_queue.putOne(io, .{
-            .task_dead = .{ .svt = svt, .status = exit_status },
+            .task_dead = .{
+                .svt = svt,
+                .status = if (svt.needs_reload.load(.acquire))
+                    .requested_respawn
+                else
+                    exit_status,
+            },
         }) catch |e| {
             log.err("error when announcing task stop: {}", .{e});
         };
@@ -320,6 +327,17 @@ pub const supervised_task_t = struct {
         exit_status = .startup_failed;
 
         svt.got_ready = false;
+
+        // Reap inotify thread when done
+        var thread_inotify_wait = io.concurrent(
+            supervised_task_t.task_inotify_wait,
+            .{ svt, io },
+        ) catch |e| {
+            log.err("error when spawning inotify thread: {}", .{e});
+            return;
+        };
+        defer thread_inotify_wait.cancel(io);
+
         var child = std.process.spawn(io, .{
             .argv = svt.spec.argv,
             .stdin = .pipe,
@@ -380,5 +398,88 @@ pub const supervised_task_t = struct {
             .signal => .crashed,
             else => .glitched_out,
         };
+    }
+
+    // inotify is weird and behaves terribly with Io.Reader.
+    fn task_inotify_wait(svt: *supervised_task_t, io: Io) void {
+        defer log.info("inotify thread stopped", .{});
+        log.info("inotify thread started", .{});
+
+        const dir_name = svt.spec.exe_dir();
+        const exe_name = svt.spec.exe_basename();
+        log.info("inotify monitoring \"{s}\" for changes to \"{s}\"", .{ dir_name, exe_name });
+
+        // Temporary buffer for NUL-terminated names
+        var buf_dir0: [1024:0]u8 = undefined;
+
+        // Open inotify file descriptor
+        const inotify_fd = inotify_fd: {
+            const result: isize = @bitCast(std.os.linux.inotify_init1(0));
+            if (result < 0) {
+                log.err("error opening inotify descriptor: {d}", .{-result});
+                return;
+            }
+            break :inotify_fd Io.File{
+                .handle = @intCast(result),
+                .flags = .{
+                    .nonblocking = false,
+                },
+            };
+        };
+        defer inotify_fd.close(io);
+
+        // Add watch for directory
+        const watch_handle = watch_handle: {
+            const result: isize = @bitCast(std.os.linux.inotify_add_watch(
+                inotify_fd.handle,
+                std.mem.printSentinel(&buf_dir0, "{s}", .{dir_name}, 0) catch @panic("directory name probably too long to fit in buffer!"),
+                std.os.linux.IN.MOVED_TO,
+            ));
+            if (result < 0) {
+                log.err("error adding watch to inotify: {d}", .{-result});
+                return;
+            }
+            break :watch_handle result;
+        };
+
+        while (true) {
+            var ev_buf: [@sizeOf(std.os.linux.inotify_event) + std.os.linux.NAME_MAX + 1]u8 = undefined;
+            const sz = inotify_fd.readStreaming(io, &.{&ev_buf}) catch |e| {
+                log.err("error trying to read inotify descriptor: {}", .{e});
+                return;
+            };
+            if (sz == 0) {
+                log.err("unexpected EOF on inotify descriptor", .{});
+                return;
+            }
+            var ev_base = ev_buf[0..sz];
+            while (ev_base.len > 0) {
+                // getName insists that the buffer is aligned.
+                // So we're going to not use that function.
+                const ev: *align(1) const std.os.linux.inotify_event = @ptrCast(ev_base.ptr);
+                defer ev_base = ev_base[@sizeOf(@TypeOf(ev.*)) + ev.len ..];
+                //log.debug("inotify {any}", .{ev.*});
+                // The name tends to be padded for some kind of alignment.
+                // So we need to find the NUL terminator.
+                const ev_name_padded: []const u8 = ev_base[@sizeOf(@TypeOf(ev.*))..][0..ev.len];
+                const ev_name = ev_name_padded[0 .. std.mem.findScalarPos(u8, ev_name_padded, 0, 0) orelse {
+                    log.err("NUL terminator in inotify event name not found", .{});
+                    return;
+                }];
+                //log.debug("inotify \"{s}\" {any}", .{ ev_name, ev.* });
+                if (ev.wd == watch_handle and std.mem.eql(u8, ev_name, exe_name)) {
+                    log.info("File \"{s}\" in dir \"{s}\" updated, reloading", .{ ev_name, dir_name });
+                    svt.needs_reload.store(true, .release);
+                    // TODO: Properly signal for a cleanup and all that jazz
+                    // Close stdin!
+                    if (svt.child_stdin) |*f| {
+                        defer svt.child_stdin = null;
+                        log.info("Closing stdin {s} for updating", .{svt.spec.id});
+                        f.close(io);
+                        log.info("Closed stdin {s} for updating", .{svt.spec.id});
+                    }
+                }
+            }
+        }
     }
 };
