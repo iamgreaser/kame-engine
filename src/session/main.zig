@@ -32,6 +32,13 @@ const va_main = [_]va_main_t{
     .{ .v = .{ -1.0, 1.0, 1.0 }, .c = .{ 0.3, 0.3, 0.7 } },
     .{ .v = .{ 1.0, -1.0, 1.0 }, .c = .{ 0.3, 0.7, 0.3 } },
     .{ .v = .{ 1.0, 1.0, 1.0 }, .c = .{ 0.7, 0.3, 0.7 } },
+
+    .{ .v = .{ 1.0, 3.0, 0.0 }, .c = .{ 0.7, 0.7, 0.7 } },
+    .{ .v = .{ -1.0, 3.0, 0.0 }, .c = .{ 0.7, 0.7, 0.7 } },
+    .{ .v = .{ 0.0, 1.3, 0.0 }, .c = .{ 0.7, 0.7, 0.7 } },
+    .{ .v = .{ 0.0, 3.0, -1.0 }, .c = .{ 0.6, 0.6, 0.6 } },
+    .{ .v = .{ 0.0, 3.0, 1.0 }, .c = .{ 0.6, 0.6, 0.6 } },
+    .{ .v = .{ 0.0, 1.3, 0.0 }, .c = .{ 0.6, 0.6, 0.6 } },
 };
 const va_index = [_]i32{
     0, 1, 2, 3, 2, 1, // -Z
@@ -39,7 +46,11 @@ const va_index = [_]i32{
     4, 6, 5, 7, 5, 6, // +Z
     4, 5, 0, 1, 0, 5, // -X
     0, 2, 4, 6, 4, 2, // -Y
-    1, 5, 3, 7, 3, 5, // +Y
+    1,  5,  3,  7,  3,  5, // +Y
+
+    // Downward triangle
+    8,  9,  10, 10, 9,  8,
+    11, 12, 13, 13, 12, 11,
 };
 
 //
@@ -214,40 +225,42 @@ fn task_renderer_recv(app: *@This()) anyerror!void {
     }
 }
 
+fn upload_my_buffer(app: *@This(), buffer_id: u16, offset: usize, src: []const u8) !void {
+    var i: usize = 0;
+    while (i < src.len) {
+        // For simplicity, assume 32 KB chunks. TODO: Actually calculate the limit properly!
+        const len = @min(src.len - i, 32 * 1024);
+        try kame.write_msg_and_flush(app.renderer_api.?.writer.?, kame.msg_to_renderer_t, &.{
+            .buffer_load = .{
+                .buffer_id = buffer_id,
+                .namespace_id = app.renderer_api.?.namespace_id.?,
+                .offset_bytes = @intCast(offset + i),
+                .data = src[i..][0..len],
+            },
+        });
+        i += len;
+    }
+}
+
 fn init_renderer_data(app: *@This()) !void {
     const r = app.renderer_api orelse @panic("Tried to initialise renderer without any renderer data!");
     const namespace_id = r.namespace_id orelse @panic("Tried to initialise renderer without a namespace ID!");
-    try kame.write_msg_and_flush(app.renderer_api.?.writer.?, kame.msg_to_renderer_t, &.{
+    try kame.write_msg_and_flush(r.writer.?, kame.msg_to_renderer_t, &.{
         .buffer_allocate = .{
             .buffer_id = 1,
             .namespace_id = namespace_id,
             .size_bytes = @sizeOf(@TypeOf(va_main[0])) * va_main.len,
         },
     });
-    try kame.write_msg_and_flush(app.renderer_api.?.writer.?, kame.msg_to_renderer_t, &.{
+    try kame.write_msg_and_flush(r.writer.?, kame.msg_to_renderer_t, &.{
         .buffer_allocate = .{
             .buffer_id = 2,
             .namespace_id = namespace_id,
             .size_bytes = @sizeOf(@TypeOf(va_index[0])) * va_index.len,
         },
     });
-    // TODO: Chunk these requests!
-    try kame.write_msg_and_flush(app.renderer_api.?.writer.?, kame.msg_to_renderer_t, &.{
-        .buffer_load = .{
-            .buffer_id = 1,
-            .namespace_id = namespace_id,
-            .offset_bytes = 0,
-            .data = std.mem.sliceAsBytes(&va_main),
-        },
-    });
-    try kame.write_msg_and_flush(app.renderer_api.?.writer.?, kame.msg_to_renderer_t, &.{
-        .buffer_load = .{
-            .buffer_id = 2,
-            .namespace_id = namespace_id,
-            .offset_bytes = 0,
-            .data = std.mem.sliceAsBytes(&va_index),
-        },
-    });
+    try app.upload_my_buffer(1, 0, std.mem.sliceAsBytes(&va_main));
+    try app.upload_my_buffer(2, 0, std.mem.sliceAsBytes(&va_index));
 }
 
 fn app_tick(app: *@This()) !?u8 {
