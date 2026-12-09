@@ -13,6 +13,36 @@ io: Io,
 renderer_api: ?renderer_api_t = null,
 
 //
+// Test buffer data
+//
+// currently MUST be synced with the renderer!
+// std140 layout required so it can be repurposed as a UBO
+const va_main_t = extern struct {
+    v: [3]f32,
+    vpad: [1]f32 = @splat(0.0),
+    c: [3]f32,
+    cpad: [1]f32 = @splat(0.0),
+};
+const va_main = [_]va_main_t{
+    .{ .v = .{ -1.0, -1.0, -1.0 }, .c = .{ 1.0, 0.0, 0.0 } },
+    .{ .v = .{ -1.0, 1.0, -1.0 }, .c = .{ 0.0, 0.0, 1.0 } },
+    .{ .v = .{ 1.0, -1.0, -1.0 }, .c = .{ 0.0, 1.0, 0.0 } },
+    .{ .v = .{ 1.0, 1.0, -1.0 }, .c = .{ 1.0, 0.0, 1.0 } },
+    .{ .v = .{ -1.0, -1.0, 1.0 }, .c = .{ 0.7, 0.3, 0.3 } },
+    .{ .v = .{ -1.0, 1.0, 1.0 }, .c = .{ 0.3, 0.3, 0.7 } },
+    .{ .v = .{ 1.0, -1.0, 1.0 }, .c = .{ 0.3, 0.7, 0.3 } },
+    .{ .v = .{ 1.0, 1.0, 1.0 }, .c = .{ 0.7, 0.3, 0.7 } },
+};
+const va_index = [_]i32{
+    0, 1, 2, 3, 2, 1, // -Z
+    2, 3, 6, 7, 6, 3, // +X
+    4, 6, 5, 7, 5, 6, // +Z
+    4, 5, 0, 1, 0, 5, // -X
+    0, 2, 4, 6, 4, 2, // -Y
+    1, 5, 3, 7, 3, 5, // +Y
+};
+
+//
 // Interface
 //
 var app_data: @This() = undefined;
@@ -36,6 +66,7 @@ pub const renderer_api_t = struct {
     node_id: u16,
     tcp_port: u16,
     namespace_id: ?u16 = null,
+    namespace_request_cookie: ?u64 = null,
     stream: ?Io.net.Stream = null,
     thread_recv: ?Io.Future(anyerror!void) = null,
 
@@ -129,9 +160,10 @@ fn app_on_client_upsert(app: *@This(), node_id: u16, tcp_server_port: u16, type_
             );
 
             // Request namespace ID
+            app.renderer_api.?.namespace_request_cookie = kame.random_cookie(app.io, u64);
             try kame.write_msg_and_flush(app.renderer_api.?.writer.?, kame.msg_to_renderer_t, &.{
                 .namespace_request = .{
-                    .query_cookie = kame.random_cookie(app.io, u64),
+                    .query_cookie = app.renderer_api.?.namespace_request_cookie.?,
                     .old_namespace_id = old_namespace_id,
                 },
             });
@@ -153,7 +185,69 @@ fn task_renderer_recv(app: *@This()) anyerror!void {
         var msg: kame.msg_from_renderer_t = undefined;
         try kame.read_any(&msg_reader, @TypeOf(msg), true, &msg);
         log.debug("renderer msg: {any}", .{msg});
+
+        switch (msg) {
+            .namespace_request_result => |nres| {
+                //
+                if (app.renderer_api.?.namespace_request_cookie) |expected_cookie| {
+                    if (nres.query_cookie != expected_cookie) {
+                        log.err("got namespace_request_result with incorrect cookie", .{});
+                        return error.ProtocolViolation;
+                    }
+                    if (app.renderer_api.?.namespace_id) |expected_namespace| {
+                        // Handle any duplicates
+                        if (nres.namespace_id != expected_namespace) {
+                            log.err("got duplicate namespace_request_result with different namespace", .{});
+                            return error.ProtocolViolation;
+                        }
+                    } else {
+                        // Initialise everything!
+                        app.renderer_api.?.namespace_id = nres.namespace_id;
+                        try app.init_renderer_data();
+                    }
+                } else {
+                    log.err("got unexpected namespace_request_result", .{});
+                    return error.ProtocolViolation;
+                }
+            },
+        }
     }
+}
+
+fn init_renderer_data(app: *@This()) !void {
+    const r = app.renderer_api orelse @panic("Tried to initialise renderer without any renderer data!");
+    const namespace_id = r.namespace_id orelse @panic("Tried to initialise renderer without a namespace ID!");
+    try kame.write_msg_and_flush(app.renderer_api.?.writer.?, kame.msg_to_renderer_t, &.{
+        .buffer_allocate = .{
+            .buffer_id = 1,
+            .namespace_id = namespace_id,
+            .size_bytes = @sizeOf(@TypeOf(va_main[0])) * va_main.len,
+        },
+    });
+    try kame.write_msg_and_flush(app.renderer_api.?.writer.?, kame.msg_to_renderer_t, &.{
+        .buffer_allocate = .{
+            .buffer_id = 2,
+            .namespace_id = namespace_id,
+            .size_bytes = @sizeOf(@TypeOf(va_index[0])) * va_index.len,
+        },
+    });
+    // TODO: Chunk these requests!
+    try kame.write_msg_and_flush(app.renderer_api.?.writer.?, kame.msg_to_renderer_t, &.{
+        .buffer_load = .{
+            .buffer_id = 1,
+            .namespace_id = namespace_id,
+            .offset_bytes = 0,
+            .data = std.mem.sliceAsBytes(&va_main),
+        },
+    });
+    try kame.write_msg_and_flush(app.renderer_api.?.writer.?, kame.msg_to_renderer_t, &.{
+        .buffer_load = .{
+            .buffer_id = 2,
+            .namespace_id = namespace_id,
+            .offset_bytes = 0,
+            .data = std.mem.sliceAsBytes(&va_index),
+        },
+    });
 }
 
 fn app_tick(app: *@This()) !?u8 {

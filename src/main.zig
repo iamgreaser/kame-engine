@@ -188,6 +188,9 @@ pub const supervised_task_t = struct {
     child_stdin: ?Io.File = null,
     child_stdout: ?Io.File = null,
     got_ready: bool = false,
+    tcp_server_port: ?u16 = null,
+    type_id_buf: [63]u8 = undefined,
+    type_id: ?[]const u8 = null,
     needs_reload: std.atomic.Value(bool) = .init(false),
     thread_spawn_wait: ?Io.Future(void) = null,
     stdin_writer_buf: [2 + 0xFFFF]u8 = undefined,
@@ -277,6 +280,8 @@ pub const supervised_task_t = struct {
                     if (!svt.got_ready) {
                         svt.got_ready = true;
                         log.info("task ready - node ID {X:4>0}, type ID \"{s}\", TCP port {d}", .{ svt.node_id, ready.type_id, ready.tcp_server_port });
+                        svt.tcp_server_port = ready.tcp_server_port;
+                        svt.type_id = try std.fmt.bufPrint(&svt.type_id_buf, "{s}", .{ready.type_id});
                         // Send a response
                         try svt.send_msg(&.{
                             .welcome = .{
@@ -286,10 +291,22 @@ pub const supervised_task_t = struct {
                         try svt.broadcast_msg_to_others(&.{
                             .client_upsert = .{
                                 .node_id = svt.node_id,
-                                .tcp_server_port = ready.tcp_server_port,
-                                .type_id = ready.type_id,
+                                .tcp_server_port = svt.tcp_server_port.?,
+                                .type_id = svt.type_id.?,
                             },
                         });
+                        // Let this node know of all other nodes
+                        for (&svt_list) |*other| {
+                            if (other != svt and other.tcp_server_port != null and other.type_id != null) {
+                                try svt.send_msg(&.{
+                                    .client_upsert = .{
+                                        .node_id = other.node_id,
+                                        .tcp_server_port = other.tcp_server_port.?,
+                                        .type_id = other.type_id.?,
+                                    },
+                                });
+                            }
+                        }
                     }
                 },
             }
