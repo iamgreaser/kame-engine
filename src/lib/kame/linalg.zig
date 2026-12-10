@@ -148,6 +148,17 @@ pub fn mat_t(comptime Tin: type, comptime Cin: u8, comptime Rin: u8) type {
             }
         }
 
+        pub fn transpose(m: Self) find_mat_type(T, R, C) {
+            var result: find_mat_type(T, R, C) = undefined;
+            // sci = source column index, sri = source row index
+            for (&result.a, 0..) |*dc, sri| {
+                for (dc, 0..) |*d, sci| {
+                    d.* = m.a[sci][sri];
+                }
+            }
+            return result;
+        }
+
         pub fn translate(m: Self, dx: T, dy: T, dz: T) Self {
             if (!(C == 4 and R == 4)) @compileError("3D affine function needs a 4x4 matrix");
             return m.mul(Self{
@@ -158,6 +169,42 @@ pub fn mat_t(comptime Tin: type, comptime Cin: u8, comptime Rin: u8) type {
                     .{ dx, dy, dz, 1 },
                 },
             });
+        }
+
+        /// Rotates the matrix a number of radians around the given axis.
+        pub fn rotate(m: Self, ang: T, ax: T, ay: T, az: T) Self {
+            if (!(C == 4 and R == 4)) @compileError("3D affine function needs a 4x4 matrix");
+            const c = @cos(ang);
+            const s = @sin(ang);
+            // As per the OpenGL 1.0 specification of glRotate().
+            // Firstly, we normalise the axis vector.
+            // If the length is too close to 0, then the results are undefined.
+            const ndiv = @max(0.00000001, @sqrt((ax * ax) + (ay * ay) + (az * az)));
+            const x = ax / ndiv;
+            const y = ay / ndiv;
+            const z = az / ndiv;
+            // We'll call that `u`.
+            // Then we have the upper-left 3x3 to deal with, which we will call `R`.
+            // We have another 3x3 matrix `S`:
+            //    0 -z +y
+            //    z  0 -x
+            //   -y  x  0
+            // which we will need to transpose when we define it.
+            // Now we can define our `R`:
+            //   R = u.u^T + c.(I - u.u^T) + s.S
+            // But this is kinda horrible so let's simplify it:
+            //   R = (1-c).(u.u^T) + c.I + s.S
+            // Let's also define some constants:
+            const ic = 1 - c; // inverse c (actually not the inverse, but nevertheless...)
+            const r = Self{
+                .a = .{
+                    .{ (ic * x * x) + (1 * c), (ic * y * x) + (z * s), (ic * z * x) - (y * s), 0 },
+                    .{ (ic * x * y) - (z * s), (ic * y * y) + (1 * c), (ic * z * y) + (x * s), 0 },
+                    .{ (ic * x * z) + (y * s), (ic * y * z) - (x * s), (ic * z * z) + (1 * c), 0 },
+                    .{ 0, 0, 0, 1 },
+                },
+            };
+            return m.mul(r);
         }
     };
 }
