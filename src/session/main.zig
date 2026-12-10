@@ -15,31 +15,7 @@ io: Io,
 sa: *app_interface_t,
 
 renderer_api: ?renderer_api_t = null,
-va_meshes: [2]va_meshes_t = .{
-    // Spinning cube
-    .{
-        .mat_model = .{
-            .{ 1.0, 0.0, 0.0, 0.0 },
-            .{ 0.0, 1.0, 0.0, 0.0 },
-            .{ 0.0, 0.0, 1.0, 0.0 },
-            .{ 0.0, 0.0, 0.0, 1.0 },
-        },
-        .offset = 0 * @sizeOf(i32),
-        .len = (15) - 1,
-    },
-
-    // Pointing arrow
-    .{
-        .mat_model = .{
-            .{ 1.0, 0.0, 0.0, 0.0 },
-            .{ 0.0, 1.0, 0.0, 0.0 },
-            .{ 0.0, 0.0, 1.0, 0.0 },
-            .{ 0.0, 0.0, 0.0, 1.0 },
-        },
-        .offset = 15 * @sizeOf(i32),
-        .len = (2 * 5) - 1,
-    },
-},
+va_meshes: @TypeOf(base_va_meshes) = base_va_meshes,
 
 ang_rot_z: f32 = 0.0,
 
@@ -62,39 +38,114 @@ const va_main_t = extern struct {
     c: [3]f32,
     cpad: [1]f32 = @splat(0.0),
 };
-const va_main = [_]va_main_t{
-    .{ .v = .{ -1.0, -1.0, -1.0 }, .c = .{ 1.0, 0.0, 0.0 } },
-    .{ .v = .{ -1.0, 1.0, -1.0 }, .c = .{ 0.0, 0.0, 1.0 } },
-    .{ .v = .{ 1.0, -1.0, -1.0 }, .c = .{ 0.0, 1.0, 0.0 } },
-    .{ .v = .{ 1.0, 1.0, -1.0 }, .c = .{ 1.0, 0.0, 1.0 } },
-    .{ .v = .{ -1.0, -1.0, 1.0 }, .c = .{ 0.7, 0.3, 0.3 } },
-    .{ .v = .{ -1.0, 1.0, 1.0 }, .c = .{ 0.3, 0.3, 0.7 } },
-    .{ .v = .{ 1.0, -1.0, 1.0 }, .c = .{ 0.3, 0.7, 0.3 } },
-    .{ .v = .{ 1.0, 1.0, 1.0 }, .c = .{ 0.7, 0.3, 0.7 } },
+const base_va_buffers = result: {
+    const src = [_](struct { main: []const va_main_t, index: []const i32, meshes: []const va_meshes_t }){
+        // [0] Cube, single strip
+        .{
+            .main = &.{
+                .{ .v = .{ -1.0, -1.0, -1.0 }, .c = .{ 1.0, 0.0, 0.0 } },
+                .{ .v = .{ -1.0, 1.0, -1.0 }, .c = .{ 0.0, 0.0, 1.0 } },
+                .{ .v = .{ 1.0, -1.0, -1.0 }, .c = .{ 0.0, 1.0, 0.0 } },
+                .{ .v = .{ 1.0, 1.0, -1.0 }, .c = .{ 1.0, 0.0, 1.0 } },
+                .{ .v = .{ -1.0, -1.0, 1.0 }, .c = .{ 0.7, 0.3, 0.3 } },
+                .{ .v = .{ -1.0, 1.0, 1.0 }, .c = .{ 0.3, 0.3, 0.7 } },
+                .{ .v = .{ 1.0, -1.0, 1.0 }, .c = .{ 0.3, 0.7, 0.3 } },
+                .{ .v = .{ 1.0, 1.0, 1.0 }, .c = .{ 0.7, 0.3, 0.7 } },
+            },
+            .index = &.{
+                //0, 2, 4, 6, 7, 2, 3, 0, 1, 4, 5, 7, 1, 3, -1, // first attempt, kinda ugly
+                4, 6, 7, 2, 3, 1, 7, 5, 4, 1, 0, 2, 4, 6, -1, // this one's cyclic! and looks somewhat pretty?
+            },
+            .meshes = &.{
+                // [0] Spinning cube
+                .{
+                    .mat_model = .{
+                        .{ 1.0, 0.0, 0.0, 0.0 },
+                        .{ 0.0, 1.0, 0.0, 0.0 },
+                        .{ 0.0, 0.0, 1.0, 0.0 },
+                        .{ 0.0, 0.0, 0.0, 1.0 },
+                    },
+                    .offset = 0 * @sizeOf(i32),
+                    .len = (15) - 1,
+                },
+            },
+        },
+        // [15] Downward triangle
+        .{
+            .main = &.{
+                .{ .v = .{ 1.0, 3.0, 0.0 }, .c = .{ 0.7, 0.7, 0.7 } },
+                .{ .v = .{ -1.0, 3.0, 0.0 }, .c = .{ 0.7, 0.7, 0.7 } },
+                .{ .v = .{ 0.0, 1.3, 0.0 }, .c = .{ 0.7, 0.7, 0.7 } },
+                .{ .v = .{ 0.0, 3.0, -1.0 }, .c = .{ 0.6, 0.6, 0.6 } },
+                .{ .v = .{ 0.0, 3.0, 1.0 }, .c = .{ 0.6, 0.6, 0.6 } },
+                .{ .v = .{ 0.0, 1.3, 0.0 }, .c = .{ 0.6, 0.6, 0.6 } },
+            },
+            .index = &.{
+                0, 1, 2, 0, -1, //
+                3, 4, 5, 3, -1, //
+            },
+            .meshes = &.{
+                // [1] Pointing arrow
+                .{
+                    .mat_model = .{
+                        .{ 1.0, 0.0, 0.0, 0.0 },
+                        .{ 0.0, 1.0, 0.0, 0.0 },
+                        .{ 0.0, 0.0, 1.0, 0.0 },
+                        .{ 0.0, 0.0, 0.0, 1.0 },
+                    },
+                    .offset = 0 * @sizeOf(i32),
+                    .len = (2 * 5) - 1,
+                },
+            },
+        },
+        // [25]
+    };
 
-    .{ .v = .{ 1.0, 3.0, 0.0 }, .c = .{ 0.7, 0.7, 0.7 } },
-    .{ .v = .{ -1.0, 3.0, 0.0 }, .c = .{ 0.7, 0.7, 0.7 } },
-    .{ .v = .{ 0.0, 1.3, 0.0 }, .c = .{ 0.7, 0.7, 0.7 } },
-    .{ .v = .{ 0.0, 3.0, -1.0 }, .c = .{ 0.6, 0.6, 0.6 } },
-    .{ .v = .{ 0.0, 3.0, 1.0 }, .c = .{ 0.6, 0.6, 0.6 } },
-    .{ .v = .{ 0.0, 1.3, 0.0 }, .c = .{ 0.6, 0.6, 0.6 } },
-};
-const va_index = [_]i32{
-    // [0] Cube, single strip
-    //0, 2, 4, 6, 7, 2, 3, 0, 1, 4, 5, 7, 1, 3, -1, // first attempt, kinda ugly
-    4, 6, 7, 2, 3, 1, 7, 5, 4, 1, 0, 2, 4, 6, -1, // this one's cyclic! and looks somewhat pretty?
-
-    // [15] Downward triangle
-    8, 9, 10, 8, -1, //
-    11, 12, 13, 11, -1, //
-    // [25]
-};
-comptime {
-    if (va_index.len != 25) {
-        @compileLog(va_index.len);
-        @compileError("unexpected va_index size!");
+    // Compute buffer lengths
+    var len_main: usize = 0;
+    var len_index: usize = 0;
+    var len_meshes: usize = 0;
+    for (&src) |*s| {
+        len_main += s.main.len;
+        len_index += s.index.len;
+        len_meshes += s.meshes.len;
     }
-}
+    // Build
+    var out_main: [len_main]va_main_t = undefined;
+    var out_index: [len_index]i32 = undefined;
+    var out_meshes: [len_meshes]va_meshes_t = undefined;
+    var out_mesh_group_ends: [src.len]u32 = undefined;
+    var i_main: usize = 0;
+    var i_index: usize = 0;
+    var i_meshes: usize = 0;
+    for (&out_mesh_group_ends, &src) |*end, *s| {
+        // Vertex data is copied as-is
+        @memcpy(out_main[i_main..][0..s.main.len], s.main);
+        // Index data needs to be offset
+        for (out_index[i_index..][0..s.index.len], s.index) |*vd, *vs| {
+            vd.* = if (vs.* == -1) vs.* else (i_main + vs.*);
+        }
+        // Mesh data needs to be offset
+        for (out_meshes[i_meshes..][0..s.meshes.len], s.meshes) |*vd, *vs| {
+            vd.* = .{
+                .mat_model = vs.mat_model,
+                .offset = vs.offset + (i_index * @sizeOf(i32)),
+                .len = vs.len,
+            };
+        }
+        // Advance!
+        i_main += s.main.len;
+        i_index += s.index.len;
+        i_meshes += s.meshes.len;
+        // Store the end here
+        end.* = i_meshes;
+    }
+    break :result .{ out_main, out_index, out_meshes, out_mesh_group_ends };
+};
+const va_main = base_va_buffers[0];
+const va_index = base_va_buffers[1];
+const base_va_meshes = base_va_buffers[2];
+const mesh_group_ends = base_va_buffers[3];
 
 //
 // Interface
