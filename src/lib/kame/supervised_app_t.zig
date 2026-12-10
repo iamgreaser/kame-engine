@@ -58,6 +58,12 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
         };
 
         pub fn run(sa: *Self, init_data: std.process.Init) !u8 {
+            var return_code: u8 = 1;
+            try sa.run_inner(init_data, &return_code);
+            return return_code;
+        }
+
+        fn run_inner(sa: *Self, init_data: std.process.Init, return_code: *u8) !void {
             const io = init_data.io;
 
             app_log.info("Child process starting", .{});
@@ -95,25 +101,26 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
             );
             defer server_accept_thread.cancel(io) catch |e| {
                 app_log.err("error reported from server thread: {}", .{e});
+                return_code.* = 1; // Return unhappy
             };
 
             var stdin_fut = try io.concurrent(task_stdin, .{ sa, io });
             defer _ = stdin_fut.cancel(io) catch |e| {
-                if (e != error.ReadFailed and e != error.EndOfStream) {
-                    // FIXME: Any error from here after a ready message will result in a falsely successful shutdown!
-                    app_log.err("error reported from stdin thread: {}", .{e});
-                }
+                app_log.err("error reported from stdin thread: {}", .{e});
+                return_code.* = 1; // Return unhappy
             };
 
             try sa.vtable.app_post_init(sa.app);
 
             while (!sa.stdin_dead.load(.acquire)) {
-                if (try sa.vtable.app_tick(sa.app)) |return_code| {
-                    return return_code;
+                if (try sa.vtable.app_tick(sa.app)) |got_return_code| {
+                    return_code.* = got_return_code;
+                    return;
                 }
             }
 
-            return 0;
+            return_code.* = 0;
+            return;
         }
 
         pub fn announce_ready(sa: *Self) !void {
@@ -274,6 +281,26 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
             }
         }
 
+        fn stdin_get_msg_or_eof_unfiltered(sa: *Self, stdin_reader: *Io.Reader) !kame.msg_from_supervisor_t {
+            _ = sa;
+            const sz = try stdin_reader.takeInt(u16, .little);
+            const rawmsg = try stdin_reader.peek(sz);
+            defer stdin_reader.discardAll(rawmsg.len) catch unreachable;
+            var msg_reader = Io.Reader.fixed(rawmsg);
+            var msg: kame.msg_from_supervisor_t = undefined;
+            try kame.read_any(&msg_reader, @TypeOf(msg), true, &msg);
+            return msg;
+        }
+
+        fn stdin_get_msg_or_eof(sa: *Self, stdin_reader: *Io.Reader) !?kame.msg_from_supervisor_t {
+            return sa.stdin_get_msg_or_eof_unfiltered(stdin_reader) catch |e| switch (e) {
+                // These happen when stdin gets closed or hits EOF.
+                error.ReadFailed, error.EndOfStream => null,
+                // Anything else is probably bad.
+                else => |maybe_ct_e| return maybe_ct_e,
+            };
+        }
+
         fn task_stdin(sa: *Self, io: Io) !void {
             defer app_log.info("stdin task stopped", .{});
             defer sa.stdin_dead.store(true, .release);
@@ -282,13 +309,7 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
             var stdin_reader_buf: [2 + 0xFFFF]u8 = undefined;
             var stdin_reader_obj = stdin_file.readerStreaming(io, &stdin_reader_buf);
             const stdin_reader = &stdin_reader_obj.interface;
-            while (true) {
-                const sz = try stdin_reader.takeInt(u16, .little);
-                const rawmsg = try stdin_reader.peek(sz);
-                defer stdin_reader.discardAll(rawmsg.len) catch unreachable;
-                var msg_reader = Io.Reader.fixed(rawmsg);
-                var msg: kame.msg_from_supervisor_t = undefined;
-                try kame.read_any(&msg_reader, @TypeOf(msg), true, &msg);
+            while (try sa.stdin_get_msg_or_eof(stdin_reader)) |msg| {
                 app_log.debug("msg: {any}", .{msg});
                 switch (msg) {
                     //
