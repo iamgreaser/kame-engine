@@ -119,6 +119,10 @@ var app_interface: app_interface_t = .{
 };
 
 pub const renderer_api_t = struct {
+    pub const options = struct {
+        pub const msg_from_client_t = kame.msg_to_renderer_t;
+        pub const msg_to_client_t = kame.msg_from_renderer_t;
+    };
     node_id: u16,
     tcp_port: u16,
     namespace_id: ?u16 = null,
@@ -129,6 +133,50 @@ pub const renderer_api_t = struct {
     writer_buf: [2 + 0xFFFF]u8 = undefined,
     writer_obj: ?Io.net.Stream.Writer = null,
     writer: ?*Io.Writer = null,
+
+    pub fn init(cl: *renderer_api_t, io: Io) !void {
+        // Connect!
+        cl.stream = try (try Io.net.IpAddress.parse(
+            "127.0.0.1",
+            cl.tcp_port,
+        )).connect(io, .{
+            .mode = .stream,
+        });
+        errdefer ({
+            cl.stream.?.close(io);
+            cl.stream = null;
+        });
+        cl.writer_obj = cl.stream.?.writer(io, &cl.writer_buf);
+        errdefer cl.writer_obj = null;
+        cl.writer = &cl.writer_obj.?.interface;
+        errdefer cl.writer = null;
+    }
+
+    pub fn deinit(cl: *renderer_api_t, io: Io) void {
+        // Close this so the thread knows to clean up
+        if (cl.stream) |*s| {
+            s.close(io);
+        }
+        // Wait on the thread
+        if (cl.thread_recv) |*fut| {
+            defer cl.thread_recv = null;
+            fut.cancel(io) catch |e| {
+                if (e != error.EndOfStream and e != error.ReadFailed) {
+                    log.err("error on client recv thread close: {}", .{e});
+                }
+            };
+        }
+        // Now that the thread is dead, we can delete the stream
+        if (cl.stream != null) {
+            cl.stream = null;
+        }
+        cl.writer = null;
+        cl.writer_obj = null;
+    }
+
+    pub fn write_msg_and_flush(cl: *renderer_api_t, msg: *const options.msg_from_client_t) !void {
+        try kame.write_msg_and_flush(cl.writer.?, options.msg_from_client_t, msg);
+    }
 };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -148,31 +196,9 @@ fn app_post_init(app: *app_t) !void {
 
 fn app_deinit(app: *app_t) void {
     // TODO FIXME THERE IS A RACE CONDITION WHERE THE WRITER OR SOMETHING CAN GET CLOBBERED ON CHANGEOVER
-    app.renderer_api_deinit();
-}
-
-fn renderer_api_deinit(app: *app_t) void {
-    if (app.renderer_api) |*r| {
+    if (app.renderer_api) |*cl| {
         defer app.renderer_api = null;
-        // Close this so the thread knows to clean up
-        if (r.stream) |*s| {
-            s.close(app.io);
-        }
-        // Wait on the thread
-        if (r.thread_recv) |*fut| {
-            defer r.thread_recv = null;
-            fut.cancel(app.io) catch |e| {
-                if (e != error.EndOfStream and e != error.ReadFailed) {
-                    log.err("error on renderer recv thread close: {}", .{e});
-                }
-            };
-        }
-        // Now that the thread is dead, we can delete the stream
-        if (r.stream != null) {
-            r.stream = null;
-        }
-        r.writer = null;
-        r.writer_obj = null;
+        cl.deinit(app.io);
     }
 }
 
@@ -189,7 +215,7 @@ fn app_on_client_upsert(app: *app_t, node_id: u16, tcp_server_port: u16, type_id
                 old_namespace_id = r.namespace_id orelse 0;
                 // TODO: Do an elegant reroute for this
                 // TODO: Wait on the receiver thread we eventually end up with
-                app.renderer_api_deinit();
+                r.deinit(app.io);
             }
         }
 
@@ -198,24 +224,7 @@ fn app_on_client_upsert(app: *app_t, node_id: u16, tcp_server_port: u16, type_id
                 .node_id = node_id,
                 .tcp_port = tcp_server_port,
             };
-            // Connect!
-            app.renderer_api.?.stream = try (try Io.net.IpAddress.parse(
-                "127.0.0.1",
-                app.renderer_api.?.tcp_port,
-            )).connect(app.io, .{
-                .mode = .stream,
-            });
-            errdefer ({
-                app.renderer_api.?.stream.?.close(app.io);
-                app.renderer_api.?.stream = null;
-            });
-            app.renderer_api.?.writer_obj = app.renderer_api.?.stream.?.writer(
-                app.io,
-                &app.renderer_api.?.writer_buf,
-            );
-            errdefer app.renderer_api.?.writer_obj = null;
-            app.renderer_api.?.writer = &app.renderer_api.?.writer_obj.?.interface;
-            errdefer app.renderer_api.?.writer = null;
+            try app.renderer_api.?.init(app.io);
             app.renderer_api.?.thread_recv = try app.io.concurrent(
                 task_renderer_recv,
                 .{app},
@@ -223,7 +232,7 @@ fn app_on_client_upsert(app: *app_t, node_id: u16, tcp_server_port: u16, type_id
 
             // Request namespace ID
             app.renderer_api.?.namespace_request_cookie = kame.random_cookie(app.io, u64);
-            try kame.write_msg_and_flush(app.renderer_api.?.writer.?, kame.msg_to_renderer_t, &.{
+            try app.renderer_api.?.write_msg_and_flush(&.{
                 .namespace_request = .{
                     .query_cookie = app.renderer_api.?.namespace_request_cookie.?,
                     .old_namespace_id = old_namespace_id,
@@ -287,7 +296,7 @@ fn allocate_my_buffer(app: *app_t, buffer_id: u16, size: usize) !void {
 
     // If this fails, just return and we'll handle the complaint later.
     // Otherwise we end up reporting an outright crash.
-    kame.write_msg_and_flush(r.writer.?, kame.msg_to_renderer_t, &.{
+    app.renderer_api.?.write_msg_and_flush(&.{
         .buffer_allocate = .{
             .buffer_id = buffer_id,
             .namespace_id = namespace_id,
@@ -306,7 +315,7 @@ fn upload_my_buffer(app: *app_t, buffer_id: u16, offset: usize, src: []const u8)
         // For simplicity, assume 32 KB chunks. TODO: Actually calculate the limit properly!
         const len = @min(src.len - i, 32 * 1024);
         // If this fails, just return and we'll handle the complaint later.
-        kame.write_msg_and_flush(r.writer.?, kame.msg_to_renderer_t, &.{
+        app.renderer_api.?.write_msg_and_flush(&.{
             .buffer_load = .{
                 .buffer_id = buffer_id,
                 .namespace_id = namespace_id,

@@ -100,6 +100,7 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
             var stdin_fut = try io.concurrent(task_stdin, .{ sa, io });
             defer _ = stdin_fut.cancel(io) catch |e| {
                 if (e != error.ReadFailed and e != error.EndOfStream) {
+                    // FIXME: Any error from here after a ready message will result in a falsely successful shutdown!
                     app_log.err("error reported from stdin thread: {}", .{e});
                 }
             };
