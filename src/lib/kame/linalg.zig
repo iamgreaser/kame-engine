@@ -1,4 +1,26 @@
 //! Linear algebra types and routines.
+//!
+//! WARNING: Matrices are stored as columns of rows! This means that the following code:
+//!
+//! ```
+//! .{
+//!     .{ 1, 0, 0, 0 },
+//!     .{ 0, 1, 0, 0 },
+//!     .{ 0, 0, 1, 0 },
+//!     .{ x, y, z, 1 },
+//! }
+//! ```
+//!
+//! is actually the following matrix:
+//!
+//! ```
+//! 1 0 0 x
+//! 0 1 0 y
+//! 0 0 1 z
+//! 0 0 0 1
+//! ```
+//!
+//! In other words, it's transposed.
 
 // f32 (GLSL: vecN)
 pub const vec2f32 = vec_t(f32, 2);
@@ -24,24 +46,75 @@ pub const mat2f32 = mat2x2f32;
 pub const mat3f32 = mat3x3f32;
 pub const mat4f32 = mat4x4f32;
 
+/// Looks up a suitable matrix type, or throws a compile-time error if we can't do that.
+fn find_mat_type(comptime T: type, comptime C: u8, comptime R: u8) type {
+    return switch (T) {
+        f32 => switch (C) {
+            2 => switch (R) {
+                2 => mat2x2f32,
+                3 => mat2x3f32,
+                4 => mat2x4f32,
+                else => @compileError("no matrix type for this number of rows"),
+            },
+            3 => switch (R) {
+                2 => mat3x2f32,
+                3 => mat3x3f32,
+                4 => mat3x4f32,
+                else => @compileError("no matrix type for this number of rows"),
+            },
+            4 => switch (R) {
+                2 => mat4x2f32,
+                3 => mat4x3f32,
+                4 => mat4x4f32,
+                else => @compileError("no matrix type for this number of rows"),
+            },
+            else => @compileError("no matrix type for this number of columns"),
+        },
+        else => @compileError("no matrix type for element type " ++ @typeName(T)),
+    };
+}
+
+/// Given two matrices or vectors (TODO!), either return the type that happens when the two are multiplied together, or throw a compile-time error if it doesn't make sense.
+fn mul_type(comptime MA: type, comptime MB: type) type {
+    if (MA.T != MB.T) @compileError("mismatched types in multiplication between " ++ @typeName(MA) ++ " and " ++ @typeName(MB));
+
+    if (@hasDecl(MA, "N")) {
+        if (@hasDecl(MB, "N")) {
+            @compileError("TODO: vector on both sides");
+        } else {
+            @compileError("TODO: vector on left");
+        }
+    } else if (@hasDecl(MB, "N")) {
+        @compileError("TODO: vector on right");
+    } else {
+        // ACxAR * BCxBR = ACxBR, AR must be BC
+        if (MA.R != MB.C) @compileError("mismatched dimensions in multiplication between " ++ @typeName(MA) ++ " and " ++ @typeName(MB));
+        return find_mat_type(MA.T, MA.C, MB.R);
+    }
+}
+
 /// Generic vector type. Not all functions are available for all types and sizes.
-pub fn vec_t(comptime T: type, comptime N: u8) type {
-    if (@typeInfo(T) != .float and @typeInfo(T) != .int) @compileError("vectors must be ints or floats");
-    if (N < 1) @compileError("vector size must be positive");
+pub fn vec_t(comptime Tin: type, comptime Nin: u8) type {
+    if (@typeInfo(Tin) != .float and @typeInfo(Tin) != .int) @compileError("vectors must be ints or floats");
+    if (Nin < 1) @compileError("vector size must be positive");
     return extern struct {
         const Self = @This();
+        pub const T = Tin;
+        pub const N = Nin;
         a: [N]T,
-        //
     };
 }
 
 /// Generic vector type. Not all functions are available for all types and sizes.
-pub fn mat_t(comptime T: type, comptime C: u8, comptime R: u8) type {
-    if (@typeInfo(T) != .float) @compileError("matrices must be real (that is, the type must be a float)");
-    if (C < 1) @compileError("column count must be positive");
-    if (R < 1) @compileError("row count must be positive");
+pub fn mat_t(comptime Tin: type, comptime Cin: u8, comptime Rin: u8) type {
+    if (@typeInfo(Tin) != .float) @compileError("matrices must be real (that is, the type must be a float)");
+    if (Cin < 1) @compileError("column count must be positive");
+    if (Rin < 1) @compileError("row count must be positive");
     return extern struct {
         const Self = @This();
+        pub const T = Tin;
+        pub const C = Cin;
+        pub const R = Rin;
         a: [C][R]T,
         /// Identity matrix. Only available for square matrices.
         pub const identity = if (C != R)
@@ -51,5 +124,40 @@ pub fn mat_t(comptime T: type, comptime C: u8, comptime R: u8) type {
             for (0..C) |i| m.a[i][i] = 1;
             break :result m;
         };
+
+        pub fn mul(l: Self, r: anytype) mul_type(@TypeOf(l), @TypeOf(r)) {
+            const MA = @TypeOf(l);
+            if (@hasDecl(@TypeOf(r), "N")) {
+                //const VB = @TypeOf(r);
+                @compileError("TODO: vector on right");
+            } else {
+                const MB = @TypeOf(r);
+                var result = mul_type(@TypeOf(l), @TypeOf(r)){ .a = @splat(@splat(0)) };
+                // ACxAR * BCxBR: Dot products of ARxBC, output ACxBR into [C][R]T
+                if (MA.R != MB.C) @compileError("mismatched dimensions in multiplication between " ++ @typeName(MA) ++ " and " ++ @typeName(MB));
+                for (&result.a, 0..) |*oc, i| {
+                    for (oc, 0..) |*o, j| {
+                        var accum: T = 0;
+                        for (0..MA.R) |k| {
+                            accum += l.a[k][j] * r.a[i][k];
+                        }
+                        o.* = accum;
+                    }
+                }
+                return result;
+            }
+        }
+
+        pub fn translate(m: Self, dx: T, dy: T, dz: T) Self {
+            if (!(C == 4 and R == 4)) @compileError("3D affine function needs a 4x4 matrix");
+            return m.mul(Self{
+                .a = .{
+                    .{ 1, 0, 0, 0 },
+                    .{ 0, 1, 0, 0 },
+                    .{ 0, 0, 1, 0 },
+                    .{ dx, dy, dz, 1 },
+                },
+            });
+        }
     };
 }

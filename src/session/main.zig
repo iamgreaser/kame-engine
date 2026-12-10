@@ -64,7 +64,7 @@ const base_va_buffers = result: {
             .meshes = &.{
                 // [0] Spinning cube
                 .{
-                    .mat_model = .identity,
+                    .mat_model = mat4f32.identity.translate(0.0, 0.0, 0.0),
                     .offset = 0 * @sizeOf(i32),
                     .len = (15) - 1,
                 },
@@ -87,7 +87,7 @@ const base_va_buffers = result: {
             .meshes = &.{
                 // [1] Pointing arrow
                 .{
-                    .mat_model = .identity,
+                    .mat_model = mat4f32.identity.translate(0.0, 0.0, 0.0),
                     .offset = 0 * @sizeOf(i32),
                     .len = (2 * 5) - 1,
                 },
@@ -338,6 +338,11 @@ fn app_tick(app: *app_t) !?u8 {
     // Update
     app.ang_rot_z = @mod(app.ang_rot_z + (3.141593 * 2.0 / 60.0 / 3.0), 3.141593 * 2.0);
     {
+        app.va_meshes[1].mat_model = mat4f32.identity.translate(
+            0.0,
+            (0.5 + 0.5 * @sin(app.ang_rot_z * 2.0)) * 0.5,
+            0.0,
+        );
         // currently doing a Y axis rotation for testing
         for (&app.va_meshes, 0..) |*mesh, idx| {
             const ang = if (idx % 2 == 0) app.ang_rot_z else -app.ang_rot_z;
@@ -348,7 +353,6 @@ fn app_tick(app: *app_t) !?u8 {
             mesh.mat_model.a[2][0] = sz;
             mesh.mat_model.a[0][0] = cz;
         }
-        app.va_meshes[1].mat_model.a[3][1] = (0.5 + 0.5 * @sin(app.ang_rot_z * 2.0)) * 0.5;
     }
     try app.upload_my_buffer(3, 0, std.mem.sliceAsBytes(&app.va_meshes));
 
