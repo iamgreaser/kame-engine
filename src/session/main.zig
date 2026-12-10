@@ -118,66 +118,12 @@ var app_interface: app_interface_t = .{
     },
 };
 
-pub const renderer_api_t = struct {
-    pub const options = struct {
-        pub const msg_from_client_t = kame.msg_to_renderer_t;
-        pub const msg_to_client_t = kame.msg_from_renderer_t;
-    };
-    node_id: u16,
-    tcp_port: u16,
-    namespace_id: ?u16 = null,
-    namespace_request_cookie: ?u64 = null,
-    stream: ?Io.net.Stream = null,
-    thread_recv: ?Io.Future(anyerror!void) = null,
-
-    writer_buf: [2 + 0xFFFF]u8 = undefined,
-    writer_obj: ?Io.net.Stream.Writer = null,
-    writer: ?*Io.Writer = null,
-
-    pub fn init(cl: *renderer_api_t, io: Io) !void {
-        // Connect!
-        cl.stream = try (try Io.net.IpAddress.parse(
-            "127.0.0.1",
-            cl.tcp_port,
-        )).connect(io, .{
-            .mode = .stream,
-        });
-        errdefer ({
-            cl.stream.?.close(io);
-            cl.stream = null;
-        });
-        cl.writer_obj = cl.stream.?.writer(io, &cl.writer_buf);
-        errdefer cl.writer_obj = null;
-        cl.writer = &cl.writer_obj.?.interface;
-        errdefer cl.writer = null;
-    }
-
-    pub fn deinit(cl: *renderer_api_t, io: Io) void {
-        // Close this so the thread knows to clean up
-        if (cl.stream) |*s| {
-            s.close(io);
-        }
-        // Wait on the thread
-        if (cl.thread_recv) |*fut| {
-            defer cl.thread_recv = null;
-            fut.cancel(io) catch |e| {
-                if (e != error.EndOfStream and e != error.ReadFailed) {
-                    log.err("error on client recv thread close: {}", .{e});
-                }
-            };
-        }
-        // Now that the thread is dead, we can delete the stream
-        if (cl.stream != null) {
-            cl.stream = null;
-        }
-        cl.writer = null;
-        cl.writer_obj = null;
-    }
-
-    pub fn write_msg_and_flush(cl: *renderer_api_t, msg: *const options.msg_from_client_t) !void {
-        try kame.write_msg_and_flush(cl.writer.?, options.msg_from_client_t, msg);
-    }
-};
+pub const renderer_api_t = kame.client_t(.{
+    .type_id = .session_to_renderer,
+    .app_t = app_t,
+    .msg_from_client_t = kame.msg_to_renderer_t,
+    .msg_to_client_t = kame.msg_from_renderer_t,
+});
 
 pub fn main(init: std.process.Init) !u8 {
     return try app_interface.run(init);
@@ -221,14 +167,20 @@ fn app_on_client_upsert(app: *app_t, node_id: u16, tcp_server_port: u16, type_id
 
         if (app.renderer_api == null) {
             app.renderer_api = .{
+                .app = app,
+                .vtable = .{
+                    .on_recv_msg = renderer_client_on_recv_msg,
+                },
                 .node_id = node_id,
                 .tcp_port = tcp_server_port,
             };
             try app.renderer_api.?.init(app.io);
-            app.renderer_api.?.thread_recv = try app.io.concurrent(
-                task_renderer_recv,
-                .{app},
-            );
+            errdefer ({
+                if (app.renderer_api) |*cl| {
+                    defer app.renderer_api = null;
+                    cl.deinit(app.io);
+                }
+            });
 
             // Request namespace ID
             app.renderer_api.?.namespace_request_cookie = kame.random_cookie(app.io, u64);
@@ -242,7 +194,7 @@ fn app_on_client_upsert(app: *app_t, node_id: u16, tcp_server_port: u16, type_id
     }
 }
 
-fn renderer_client_on_msg(app: *app_t, msg: *const kame.msg_from_renderer_t) anyerror!void {
+fn renderer_client_on_recv_msg(app: *app_t, msg: *const kame.msg_from_renderer_t) anyerror!void {
     switch (msg.*) {
         .namespace_request_result => |nres| {
             if (app.renderer_api.?.namespace_request_cookie) |expected_cookie| {
@@ -268,24 +220,6 @@ fn renderer_client_on_msg(app: *app_t, msg: *const kame.msg_from_renderer_t) any
                 return error.ProtocolViolation;
             }
         },
-    }
-}
-
-fn task_renderer_recv(app: *app_t) anyerror!void {
-    log.info("renderer recv thread started", .{});
-    defer log.info("renderer recv thread stopped", .{});
-    var proto_recv_buf: [2 + 0xFFFF]u8 = undefined;
-    var proto_reader_obj = app.renderer_api.?.stream.?.reader(app.io, &proto_recv_buf);
-    const proto_reader = &proto_reader_obj.interface;
-    while (true) {
-        const sz = try proto_reader.takeInt(u16, .little);
-        const rawmsg = try proto_reader.peek(sz);
-        defer proto_reader.discardAll(rawmsg.len) catch unreachable;
-        var msg_reader = Io.Reader.fixed(rawmsg);
-        var msg: kame.msg_from_renderer_t = undefined;
-        try kame.read_any(&msg_reader, @TypeOf(msg), true, &msg);
-        log.debug("renderer msg: {any}", .{msg});
-        try app.renderer_client_on_msg(&msg);
     }
 }
 

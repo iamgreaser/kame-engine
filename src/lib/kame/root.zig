@@ -121,3 +121,5 @@ test path {
 //
 pub const supervised_app_options_t = @import("supervised_app_t.zig").supervised_app_options_t;
 pub const supervised_app_t = @import("supervised_app_t.zig").supervised_app_t;
+pub const client_options_t = @import("client_t.zig").client_options_t;
+pub const client_t = @import("client_t.zig").client_t;
