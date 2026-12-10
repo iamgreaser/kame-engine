@@ -8,6 +8,7 @@ const kame = @import("root.zig");
 pub const client_options_t = struct {
     type_id: @EnumLiteral(),
     app_t: type,
+    data_t: type,
     msg_from_client_t: type,
     msg_to_client_t: type,
 };
@@ -16,14 +17,12 @@ pub fn client_t(comptime options: client_options_t) type {
         const Self = @This();
         pub const cl_log = std.log.scoped(options.type_id);
         pub const vtable_t = struct {
-            on_recv_msg: *const fn (app: *options.app_t, msg: *const options.msg_to_client_t) anyerror!void,
+            on_recv_msg: *const fn (app: *options.app_t, cl: *Self, msg: *const options.msg_to_client_t) anyerror!void,
         };
         app: *options.app_t,
         vtable: vtable_t,
-        node_id: u16,
+        d: options.data_t,
         tcp_port: u16,
-        namespace_id: ?u16 = null,
-        namespace_request_cookie: ?u64 = null,
         stream: ?Io.net.Stream = null,
         thread_recv: ?Io.Future(anyerror!void) = null,
 
@@ -95,7 +94,7 @@ pub fn client_t(comptime options: client_options_t) type {
                 var msg: kame.msg_from_renderer_t = undefined;
                 try kame.read_any(&msg_reader, @TypeOf(msg), true, &msg);
                 cl_log.debug("client msg: {any}", .{msg});
-                try cl.vtable.on_recv_msg(cl.app, &msg);
+                try cl.vtable.on_recv_msg(cl.app, cl, &msg);
             }
         }
     };

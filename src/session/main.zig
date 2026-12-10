@@ -118,9 +118,15 @@ var app_interface: app_interface_t = .{
     },
 };
 
+pub const renderer_data_t = struct {
+    node_id: u16,
+    namespace_id: ?u16 = null,
+    namespace_request_cookie: ?u64 = null,
+};
 pub const renderer_api_t = kame.client_t(.{
     .type_id = .session_to_renderer,
     .app_t = app_t,
+    .data_t = renderer_data_t,
     .msg_from_client_t = kame.msg_to_renderer_t,
     .msg_to_client_t = kame.msg_from_renderer_t,
 });
@@ -154,14 +160,14 @@ fn app_on_client_upsert(app: *app_t, node_id: u16, tcp_server_port: u16, type_id
         log.info("found renderer at node ID {d}, TCP port {d}", .{ node_id, tcp_server_port });
         // TODO: Move this to the main library
         var old_namespace_id: u16 = 0;
-        if (app.renderer_api) |*r| {
-            if (node_id == r.node_id and r.tcp_port != tcp_server_port) {
+        if (app.renderer_api) |*cl| {
+            if (node_id == cl.d.node_id and cl.tcp_port != tcp_server_port) {
                 defer app.renderer_api = null;
                 log.info("connecting to new node", .{});
-                old_namespace_id = r.namespace_id orelse 0;
+                old_namespace_id = cl.d.namespace_id orelse 0;
                 // TODO: Do an elegant reroute for this
                 // TODO: Wait on the receiver thread we eventually end up with
-                r.deinit(app.io);
+                cl.deinit(app.io);
             }
         }
 
@@ -171,7 +177,9 @@ fn app_on_client_upsert(app: *app_t, node_id: u16, tcp_server_port: u16, type_id
                 .vtable = .{
                     .on_recv_msg = renderer_client_on_recv_msg,
                 },
-                .node_id = node_id,
+                .d = .{
+                    .node_id = node_id,
+                },
                 .tcp_port = tcp_server_port,
             };
             try app.renderer_api.?.init(app.io);
@@ -183,10 +191,10 @@ fn app_on_client_upsert(app: *app_t, node_id: u16, tcp_server_port: u16, type_id
             });
 
             // Request namespace ID
-            app.renderer_api.?.namespace_request_cookie = kame.random_cookie(app.io, u64);
+            app.renderer_api.?.d.namespace_request_cookie = kame.random_cookie(app.io, u64);
             try app.renderer_api.?.write_msg_and_flush(&.{
                 .namespace_request = .{
-                    .query_cookie = app.renderer_api.?.namespace_request_cookie.?,
+                    .query_cookie = app.renderer_api.?.d.namespace_request_cookie.?,
                     .old_namespace_id = old_namespace_id,
                 },
             });
@@ -194,15 +202,15 @@ fn app_on_client_upsert(app: *app_t, node_id: u16, tcp_server_port: u16, type_id
     }
 }
 
-fn renderer_client_on_recv_msg(app: *app_t, msg: *const kame.msg_from_renderer_t) anyerror!void {
+fn renderer_client_on_recv_msg(app: *app_t, cl: *renderer_api_t, msg: *const kame.msg_from_renderer_t) anyerror!void {
     switch (msg.*) {
         .namespace_request_result => |nres| {
-            if (app.renderer_api.?.namespace_request_cookie) |expected_cookie| {
+            if (cl.d.namespace_request_cookie) |expected_cookie| {
                 if (nres.query_cookie != expected_cookie) {
                     log.err("got namespace_request_result with incorrect cookie", .{});
                     return error.ProtocolViolation;
                 }
-                if (app.renderer_api.?.namespace_id) |expected_namespace| {
+                if (cl.d.namespace_id) |expected_namespace| {
                     // Handle any duplicates
                     if (nres.namespace_id != expected_namespace) {
                         log.err("got duplicate namespace_request_result with different namespace", .{});
@@ -210,7 +218,7 @@ fn renderer_client_on_recv_msg(app: *app_t, msg: *const kame.msg_from_renderer_t
                     }
                 } else {
                     // Initialise everything!
-                    app.renderer_api.?.namespace_id = nres.namespace_id;
+                    cl.d.namespace_id = nres.namespace_id;
                     try app.init_renderer_data();
                     // Announce ready!
                     try app.sa.announce_ready();
@@ -225,12 +233,12 @@ fn renderer_client_on_recv_msg(app: *app_t, msg: *const kame.msg_from_renderer_t
 
 fn allocate_my_buffer(app: *app_t, buffer_id: u16, size: usize) !void {
     // Don't attempt to upload until we've initialised properly.
-    const r = app.renderer_api orelse return;
-    const namespace_id = r.namespace_id orelse return;
+    const cl = &(app.renderer_api orelse return);
+    const namespace_id = cl.d.namespace_id orelse return;
 
     // If this fails, just return and we'll handle the complaint later.
     // Otherwise we end up reporting an outright crash.
-    app.renderer_api.?.write_msg_and_flush(&.{
+    cl.write_msg_and_flush(&.{
         .buffer_allocate = .{
             .buffer_id = buffer_id,
             .namespace_id = namespace_id,
@@ -241,8 +249,8 @@ fn allocate_my_buffer(app: *app_t, buffer_id: u16, size: usize) !void {
 
 fn upload_my_buffer(app: *app_t, buffer_id: u16, offset: usize, src: []const u8) !void {
     // Don't attempt to upload until we've initialised properly.
-    const r = app.renderer_api orelse return;
-    const namespace_id = r.namespace_id orelse return;
+    const cl = &(app.renderer_api orelse return);
+    const namespace_id = cl.d.namespace_id orelse return;
 
     var i: usize = 0;
     while (i < src.len) {
