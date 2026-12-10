@@ -12,6 +12,19 @@ pub const msg_to_renderer_t = @import("protocol/renderer.zig").msg_to_renderer_t
 pub const msg_from_renderer_t = @import("protocol/renderer.zig").msg_from_renderer_t;
 
 //
+// Application
+//
+pub const supervised_app_options_t = @import("supervised_app_t.zig").supervised_app_options_t;
+pub const supervised_app_t = @import("supervised_app_t.zig").supervised_app_t;
+pub const client_options_t = @import("client_t.zig").client_options_t;
+pub const client_t = @import("client_t.zig").client_t;
+
+//
+// Linear algebra
+//
+pub const linalg = @import("linalg.zig");
+
+//
 // Message packing and unpacking
 //
 pub fn write_any(writer: *Io.Writer, comptime T: type, comptime is_final: bool, v: *const T) !void {
@@ -115,11 +128,3 @@ test path {
     try std.testing.expectEqualSlices(u8, "yes", path(&.{"yes"}));
     try std.testing.expectEqualSlices(u8, "." ++ PSEP ++ "run", path(&.{ ".", "run" }));
 }
-
-//
-// Application
-//
-pub const supervised_app_options_t = @import("supervised_app_t.zig").supervised_app_options_t;
-pub const supervised_app_t = @import("supervised_app_t.zig").supervised_app_t;
-pub const client_options_t = @import("client_t.zig").client_options_t;
-pub const client_t = @import("client_t.zig").client_t;

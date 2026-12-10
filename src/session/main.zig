@@ -6,6 +6,11 @@ const Io = std.Io;
 
 const kame = @import("kame");
 
+const vec2f32 = kame.linalg.vec2f32;
+const vec3f32 = kame.linalg.vec3f32;
+const vec4f32 = kame.linalg.vec4f32;
+const mat4f32 = kame.linalg.mat4f32;
+
 const app_t = @This();
 
 //
@@ -25,7 +30,7 @@ ang_rot_z: f32 = 0.0,
 // currently MUST be synced with the renderer!
 // std140 layout required so it can be repurposed as a UBO
 const va_meshes_t = extern struct {
-    mat_model: [4][4]f32,
+    mat_model: mat4f32,
     offset: u32,
     offset_pad: [3]f32 = @splat(0.0),
     len: u32,
@@ -59,12 +64,7 @@ const base_va_buffers = result: {
             .meshes = &.{
                 // [0] Spinning cube
                 .{
-                    .mat_model = .{
-                        .{ 1.0, 0.0, 0.0, 0.0 },
-                        .{ 0.0, 1.0, 0.0, 0.0 },
-                        .{ 0.0, 0.0, 1.0, 0.0 },
-                        .{ 0.0, 0.0, 0.0, 1.0 },
-                    },
+                    .mat_model = .identity,
                     .offset = 0 * @sizeOf(i32),
                     .len = (15) - 1,
                 },
@@ -87,12 +87,7 @@ const base_va_buffers = result: {
             .meshes = &.{
                 // [1] Pointing arrow
                 .{
-                    .mat_model = .{
-                        .{ 1.0, 0.0, 0.0, 0.0 },
-                        .{ 0.0, 1.0, 0.0, 0.0 },
-                        .{ 0.0, 0.0, 1.0, 0.0 },
-                        .{ 0.0, 0.0, 0.0, 1.0 },
-                    },
+                    .mat_model = .identity,
                     .offset = 0 * @sizeOf(i32),
                     .len = (2 * 5) - 1,
                 },
@@ -348,12 +343,12 @@ fn app_tick(app: *app_t) !?u8 {
             const ang = if (idx % 2 == 0) app.ang_rot_z else -app.ang_rot_z;
             const sz = @sin(ang);
             const cz = @cos(ang);
-            mesh.mat_model[2][2] = cz;
-            mesh.mat_model[0][2] = -sz;
-            mesh.mat_model[2][0] = sz;
-            mesh.mat_model[0][0] = cz;
+            mesh.mat_model.a[2][2] = cz;
+            mesh.mat_model.a[0][2] = -sz;
+            mesh.mat_model.a[2][0] = sz;
+            mesh.mat_model.a[0][0] = cz;
         }
-        app.va_meshes[1].mat_model[3][1] = (0.5 + 0.5 * @sin(app.ang_rot_z * 2.0)) * 0.5;
+        app.va_meshes[1].mat_model.a[3][1] = (0.5 + 0.5 * @sin(app.ang_rot_z * 2.0)) * 0.5;
     }
     try app.upload_my_buffer(3, 0, std.mem.sliceAsBytes(&app.va_meshes));
 
