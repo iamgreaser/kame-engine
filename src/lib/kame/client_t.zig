@@ -29,6 +29,7 @@ pub fn client_t(comptime options: client_options_t) type {
         writer_buf: [2 + 0xFFFF]u8 = undefined,
         writer_obj: ?Io.net.Stream.Writer = null,
         writer: ?*Io.Writer = null,
+        writer_lock: Io.Mutex = .init,
 
         pub fn init(cl: *Self, io: Io) !void {
             // Connect!
@@ -68,15 +69,21 @@ pub fn client_t(comptime options: client_options_t) type {
                     }
                 };
             }
-            // Now that the thread is dead, we can delete the stream
-            if (cl.stream != null) {
-                cl.stream = null;
+            {
+                cl.writer_lock.lockUncancelable(io);
+                defer cl.writer_lock.unlock(io);
+                // Now that the thread is dead, we can delete the stream
+                if (cl.stream != null) {
+                    cl.stream = null;
+                }
+                cl.writer = null;
+                cl.writer_obj = null;
             }
-            cl.writer = null;
-            cl.writer_obj = null;
         }
 
-        pub fn write_msg_and_flush(cl: *Self, msg: *const options.msg_from_client_t) !void {
+        pub fn write_msg_and_flush(cl: *Self, io: Io, msg: *const options.msg_from_client_t) !void {
+            try cl.writer_lock.lock(io);
+            defer cl.writer_lock.unlock(io);
             try kame.write_msg_and_flush(cl.writer.?, options.msg_from_client_t, msg);
         }
 

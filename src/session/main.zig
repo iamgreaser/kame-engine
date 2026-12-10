@@ -147,7 +147,6 @@ fn app_post_init(app: *app_t) !void {
 }
 
 fn app_deinit(app: *app_t) void {
-    // TODO FIXME THERE IS A RACE CONDITION WHERE THE WRITER OR SOMETHING CAN GET CLOBBERED ON CHANGEOVER
     if (app.renderer_api) |*cl| {
         defer app.renderer_api = null;
         cl.deinit(app.io);
@@ -192,7 +191,7 @@ fn app_on_client_upsert(app: *app_t, node_id: u16, tcp_server_port: u16, type_id
 
             // Request namespace ID
             app.renderer_api.?.d.namespace_request_cookie = kame.random_cookie(app.io, u64);
-            try app.renderer_api.?.write_msg_and_flush(&.{
+            try app.renderer_api.?.write_msg_and_flush(app.io, &.{
                 .namespace_request = .{
                     .query_cookie = app.renderer_api.?.d.namespace_request_cookie.?,
                     .old_namespace_id = old_namespace_id,
@@ -238,7 +237,7 @@ fn allocate_my_buffer(app: *app_t, buffer_id: u16, size: usize) !void {
 
     // If this fails, just return and we'll handle the complaint later.
     // Otherwise we end up reporting an outright crash.
-    cl.write_msg_and_flush(&.{
+    cl.write_msg_and_flush(app.io, &.{
         .buffer_allocate = .{
             .buffer_id = buffer_id,
             .namespace_id = namespace_id,
@@ -257,7 +256,7 @@ fn upload_my_buffer(app: *app_t, buffer_id: u16, offset: usize, src: []const u8)
         // For simplicity, assume 32 KB chunks. TODO: Actually calculate the limit properly!
         const len = @min(src.len - i, 32 * 1024);
         // If this fails, just return and we'll handle the complaint later.
-        app.renderer_api.?.write_msg_and_flush(&.{
+        cl.write_msg_and_flush(app.io, &.{
             .buffer_load = .{
                 .buffer_id = buffer_id,
                 .namespace_id = namespace_id,
