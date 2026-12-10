@@ -232,7 +232,18 @@ fn app_on_client_upsert(app: *app_t, node_id: u16, tcp_server_port: u16, type_id
                 },
                 .tcp_port = tcp_server_port,
             };
-            try app.renderer_api.?.init(app.io);
+            app.renderer_api.?.init(app.io) catch |e| switch (e) {
+                error.ConnectionRefused => {
+                    log.warn("failed to connect to renderer, waiting for update from supervisor", .{});
+                    defer app.renderer_api = null;
+                    app.renderer_api.?.deinit(app.io);
+                    return;
+                },
+                else => |maybe_ct_e| {
+                    log.err("error in renderer server connect: {}", .{maybe_ct_e});
+                    return maybe_ct_e;
+                },
+            };
             errdefer ({
                 if (app.renderer_api) |*cl| {
                     defer app.renderer_api = null;
