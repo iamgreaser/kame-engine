@@ -335,7 +335,12 @@ pub fn supervised_app_t(comptime options: supervised_app_options_t) type {
                             app_log.err("invalid node ID {d}", .{cu.node_id});
                             return error.ProtocolViolation;
                         }
-                        if (sa.vtable.app_on_client_upsert) |f| try f(sa.app, cu.node_id, cu.tcp_server_port, cu.type_id);
+                        if (sa.vtable.app_on_client_upsert) |f| {
+                            f(sa.app, cu.node_id, cu.tcp_server_port, cu.type_id) catch |e| {
+                                app_log.err("error in client upsert handler: {}", .{e});
+                                return e;
+                            };
+                        }
                     },
 
                     .client_delete => |*cd| {
