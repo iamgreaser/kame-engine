@@ -242,10 +242,11 @@ TODO make this sort of stuff work, modifying it as needed, and ensure the docume
 ### Happy case
 
 1. The server spawns the client.
-2. The client initialises.
-3. The client sends a `0300` Supervisor Ready message to the server.
-4. The server assigns a client ID, and sends a `0380` Supervisor Welcome message to the client to inform it of its node ID.
-5. For every client on the bus excluding the current one, the server sends a `0382` Supervisor Client Upsert message to the client.
+2. For every client on the bus excluding the current one, the server sends a `0382` Supervisor Client Upsert message to the client.
+    - This needs to be done before the "Ready" message is sent, so that the client can connect to other servers.
+3. The client initialises.
+4. The client sends a `0300` Supervisor Ready message to the server.
+5. The server assigns a client ID, and sends a `0380` Supervisor Welcome message to the client to inform it of its node ID.
 6. The server broadcasts a `0382` Supervisor Client Upsert message to all clients except for this one with all the details for this client.
 
 The client can attempt to connect to any of these clients at will.
@@ -290,7 +291,7 @@ TODO: This needs work, I'm not sure if it will behave how I would want it to beh
 5. The old node connects to the new node.
 6. The old node sends a state dump to the new node.
 7. The old node now forwards all received messages directly to the new node, while continuing to process them.
-- PROBLEM: Replies may be hard to track. This will need to be one connection per client.
+    - PROBLEM: Replies may be hard to track. This will need to be one connection per client.
 8. The old node tells the server that it is now ready to be transferred.
 9. The new node tells the server that it is now ready to be transferred.
 10. The server announces to all its clients that connections to the old node are now to go to the new port.
@@ -320,9 +321,9 @@ TODO: This needs work, I'm not sure if it will behave how I would want it to beh
 
 # Renderer protocol
 
-TODO!
-
 ## Introduction
+
+TODO: More introduction stuff.
 
 There are many cool things we can draw a scene onto!
 
@@ -356,6 +357,95 @@ As an added bonus, you can refer to objects in different namespaces; for example
 ### Buffers
 
 And this is where it's similar to a low-level graphics API like OpenGL.
+
+A buffer is a place to put any number of binary blobs of arbitrary data. In order to use the data, you have to have a meaning for that data. For example... TODO: work something out and come up with some good names!
+
+### Materials
+
+TODO: Implement me!
+
+We're starting to get to the part where we can actually draw things!
+
+A material has 4 lists for the different stages:
+
+- A list of uniform inputs.
+- A list of vertex inputs.
+- A list of intermediates, basically "varyings".
+- A list of fragment outputs.
+
+These contain a combination of the following:
+
+TODO: Get this right!
+
+| UI  | VI  | In  | FO  | Field             |
+|:---:|:---:|:---:|:---:|-------------------|
+|  O  |  O  |  O  |  O  | Element type      |
+|  O  |  O  |  O  |  O  | Vector length     |
+|  O  |  -  |  -  |  -  | Array length      |
+|  O  |  O  |  -  |  -  | Offset (in bytes) |
+|  O  |  O  |  -  |  -  | Stride (in bytes) |
+|  O  |  O  |  O  |  O  | Name              |
+
+The intermediates and the fragment outputs
+
+### Operators
+
+TODO: Implement me!
+
+There are several different types of operators:
+
+- Read from uniform input index N
+- Read from input index N
+- Do binary operation B from input operators I1 and I2
+- Do unary operation U from input operator I
+- Do swizzle from input operator I
+- Load element N from array in input operator I
+- Load element N from structure in input operator I
+
+TODO: Define this properly, and make sure everything has been covered!
+
+TODO: Define how loops work!
+
+WARNING: If a type error and/or cycle occurs, the renderer MUST detect it and refuse to render anything that uses it. The renderer MUST also annoy the hell out of the user in some way, probably with a debug message saying "Fix your shit" or something, and also showing where the error is and/or where the cycle is.
+
+### Slots
+
+TODO: Implement me!
+
+Did you like that low-level graphics API feeling? Cherish that feeling, because we're back to the fancy high-level stuff.
+
+In Resonite, you have objects known as "slots", and every slot that isn't the "root slot" has a parent.
+
+Here, each "slot" has a list of child entries, and each child entry has a child slot, a model matrix, and any extra context that child might need.
+
+By doing it this way, we can refer to the same slot several times.
+
+These are not identical to session slots! These ones only contain enough information to draw something!
+
+WARNING: If there is a cycle in the slot graph, then the results are undefined! There are a few guarantees in this situation:
+
+- The renderer MUST eventually detect the infinite cycle.
+- The renderer MUST NOT end up in an infinite loop.
+- One the cycle is detected, the renderer MUST stop rendering past the first node that was repeated.
+- The renderer MUST annoy the hell out of the user in some way, probably with a debug message saying "Fix your shit" or something, and also showing where the cycle is.
+
+There are algorithms which can accurately detect cycles in graphs, but there exists at least one algorithm which can only detect the infinite loop once it's roughly looped around twice. I'm not sure if I'll use that though. It's probably fine to flag and unflag slots as they are being rendered, and that will detect the cycle as soon as it attempts to loop once.
+
+TODO: Annoy the hell out of the user!
+
+### Cameras
+
+TODO: Implement me!
+
+A camera has a list of composites. We draw the composites in order, starting from the first composite. The depth buffer is not shared between composites. The composites are drawn as if they were alpha-blended full-screen textures.
+
+Each composite has a projection matrix, a model matrix, and a slot reference.
+
+Here's an example of a camera and its composites.
+
+- (Perspective) World, viewed from Player 3's position
+- (Perspective) World overlay for Player 3 (e.g. highlighting around items)
+- (Orthographic) Heads-up display (HUD) for Player 3
 
 ## Message list
 
@@ -477,5 +567,18 @@ TODO!
 
 ## Introduction
 
-TODO! I'd like there to be a way to have sessions talk to each other. I do like that seamless portal idea...
+Sessions are where the data is stored and where a bunch of fun things happen.
 
+Unlike ResoniteLink, this interface will be fully documented. It's a binary protocol, so I can't go with JSON and then start pretending that what I have is schemaless, and therefore can somehow be documentationless.
+
+But like ResoniteLink, I will be testing this with a local AI model to make sure it works well with that. This means that there will also be a CLI program for performing read/write operations on a session.
+
+Also, someone really wants this to be AI-native. Personally I don't give a shit about it being specifically "AI-native", but I do like automation, and I do like being able to control a session and read stuff from the session externally. With that in mind, my intent is to make sure it can also be useful for AI.
+
+### Slots
+
+In Resonite, you have objects known as "slots", and every slot that isn't the "root slot" has a parent.
+
+Here, each "slot" has a list of child entries, and each child entry has a child slot and any extra context that child might need.
+
+By doing it this way, we can refer to the same slot several times.
