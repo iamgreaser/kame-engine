@@ -55,6 +55,13 @@ mat_proj: mat4f32 = .{ .a = .{
 mat_view: mat4f32 = mat4f32.identity.translate(1.0, -1.7, -5.0),
 mat_model: mat4f32 = .identity,
 
+cam_pressed_xn: bool = false,
+cam_pressed_xp: bool = false,
+cam_pressed_yn: bool = false,
+cam_pressed_yp: bool = false,
+cam_pressed_zn: bool = false,
+cam_pressed_zp: bool = false,
+
 //
 // Renderer control queue
 //
@@ -395,6 +402,21 @@ fn app_tick(app: *app_t) !?u8 {
                             _ = C.SDL_SetWindowRelativeMouseMode(app.sdl.window, false) or unreachable;
                         }
                     },
+                    C.SDLK_W => app.cam_pressed_zn = true,
+                    C.SDLK_S => app.cam_pressed_zp = true,
+                    C.SDLK_A => app.cam_pressed_xn = true,
+                    C.SDLK_D => app.cam_pressed_xp = true,
+                    C.SDLK_Q => app.cam_pressed_yn = true,
+                    C.SDLK_SPACE => app.cam_pressed_yp = true,
+                    else => {},
+                },
+                C.SDL_EVENT_KEY_UP => switch (ev.key.key) {
+                    C.SDLK_W => app.cam_pressed_zn = false,
+                    C.SDLK_S => app.cam_pressed_zp = false,
+                    C.SDLK_A => app.cam_pressed_xn = false,
+                    C.SDLK_D => app.cam_pressed_xp = false,
+                    C.SDLK_Q => app.cam_pressed_yn = false,
+                    C.SDLK_SPACE => app.cam_pressed_yp = false,
                     else => {},
                 },
                 C.SDL_EVENT_MOUSE_BUTTON_DOWN => switch (ev.button.button) {
@@ -406,10 +428,31 @@ fn app_tick(app: *app_t) !?u8 {
                     },
                     else => {},
                 },
+                C.SDL_EVENT_MOUSE_MOTION => {
+                    if (C.SDL_GetWindowRelativeMouseMode(app.sdl.window)) {
+                        const dots_per_360_deg: f32 = 1000 * 4;
+                        const dx: f32 = ev.motion.xrel / dots_per_360_deg * (2.0 * 3.141593);
+                        const dy: f32 = ev.motion.yrel / dots_per_360_deg * (2.0 * 3.141593);
+                        app.mat_view = mat4f32.identity
+                            .rotate(dx, 0.0, 1.0, 0.0)
+                            .rotate(dy, 1.0, 0.0, 0.0)
+                            .mul(app.mat_view);
+                    }
+                },
                 else => {},
             }
         }
     }
+
+    // Move camera
+    const metres_per_second: f32 = 20.0;
+    const dt: f32 = 1.0 / @as(f32, 60);
+    const pspeed: f32 = metres_per_second * dt;
+    app.mat_view = mat4f32.identity.translate(
+        -(@as(f32, @intFromBool(app.cam_pressed_xp)) - @as(f32, @intFromBool(app.cam_pressed_xn))) * pspeed,
+        -(@as(f32, @intFromBool(app.cam_pressed_yp)) - @as(f32, @intFromBool(app.cam_pressed_yn))) * pspeed,
+        -(@as(f32, @intFromBool(app.cam_pressed_zp)) - @as(f32, @intFromBool(app.cam_pressed_zn))) * pspeed,
+    ).mul(app.mat_view);
 
     // Keep going!
     try app.io.sleep(.fromMicroseconds(1_000_000 / 60), .awake);
