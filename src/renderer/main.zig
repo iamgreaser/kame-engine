@@ -6,6 +6,11 @@ const Io = std.Io;
 
 const kame = @import("kame");
 
+const vec2f32 = kame.linalg.vec2f32;
+const vec3f32 = kame.linalg.vec3f32;
+const vec4f32 = kame.linalg.vec4f32;
+const mat4f32 = kame.linalg.mat4f32;
+
 const C = @import("C");
 const GL = @import("GL.zig");
 
@@ -41,24 +46,14 @@ aq_timer: GL.query_ref_t = .none,
 // 3: Mesh data: []va_meshes_t
 buffer_map: std.AutoHashMapUnmanaged(buffer_key_t, *buffer_t) = .empty,
 
-mat_proj: [4][4]f32 = .{
+mat_proj: mat4f32 = .{ .a = .{
     .{ @as(f32, sdl_state_t.screen_ylen) / @as(f32, sdl_state_t.screen_xlen), 0.0, 0.0, 0.0 },
     .{ 0.0, 1.0, 0.0, 0.0 },
     .{ 0.0, 0.0, zfar / (znear - zfar), -1.0 },
     .{ 0.0, 0.0, (znear * zfar) / (znear - zfar), 0.0 },
-},
-mat_view: [4][4]f32 = .{
-    .{ 1.0, 0.0, 0.0, 0.0 },
-    .{ 0.0, 1.0, 0.0, 0.0 },
-    .{ 0.0, 0.0, 1.0, 0.0 },
-    .{ 1.0, -1.7, -5.0, 1.0 },
-},
-mat_model: [4][4]f32 = .{
-    .{ 1.0, 0.0, 0.0, 0.0 },
-    .{ 0.0, 1.0, 0.0, 0.0 },
-    .{ 0.0, 0.0, 1.0, 0.0 },
-    .{ 0.0, 0.0, 0.0, 1.0 },
-},
+} },
+mat_view: mat4f32 = mat4f32.identity.translate(1.0, -1.7, -5.0),
+mat_model: mat4f32 = .identity,
 
 //
 // Renderer control queue
@@ -96,7 +91,7 @@ pub fn main(init: std.process.Init) !u8 {
 
 // std140 layout required so it can be repurposed as a UBO
 const va_meshes_t = extern struct {
-    mat_model: [4][4]f32,
+    mat_model: mat4f32,
     offset: u32,
     offset_pad: [3]f32 = @splat(0.0),
     len: u32,
@@ -367,15 +362,15 @@ fn app_tick(app: *app_t) !?u8 {
             {
                 GL.UseProgram(app.sprog_test);
                 defer GL.UseProgram(.none);
-                GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_proj")), 1, .FALSE, @ptrCast(&app.mat_proj));
-                GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_view")), 1, .FALSE, @ptrCast(&app.mat_view));
+                GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_proj")), 1, .FALSE, @ptrCast(&app.mat_proj.a));
+                GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_view")), 1, .FALSE, @ptrCast(&app.mat_view.a));
 
                 GL.BindVertexArray(app.vao_main);
                 defer GL.BindVertexArray(.none);
                 GL.BindBuffer(.element_array, buffer_index.gl_obj);
                 defer GL.BindBuffer(.element_array, .none);
                 for (va_meshes) |*mesh| {
-                    GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_model")), 1, .FALSE, @ptrCast(&mesh.mat_model));
+                    GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_model")), 1, .FALSE, @ptrCast(&mesh.mat_model.a));
                     GL.DrawElements(.triangle_strip, @intCast(mesh.len), .unsigned_int, @intCast(mesh.offset));
                 }
             }
