@@ -391,8 +391,24 @@ fn app_tick(app: *app_t) !?u8 {
             switch (ev.type) {
                 C.SDL_EVENT_QUIT => return 0, // Standard exit
                 C.SDL_EVENT_KEY_DOWN => switch (ev.key.key) {
-                    C.SDLK_ESCAPE => return 0, // Standard exit
+                    C.SDLK_F10 => return 0, // Standard exit
                     C.SDLK_F5 => return 2, // Requested restart
+                    C.SDLK_ESCAPE => {
+                        // Ungrab mouse
+                        if (C.SDL_GetWindowRelativeMouseMode(app.sdl.window)) {
+                            _ = C.SDL_WarpMouseInWindow(app.sdl.window, sdl_state_t.screen_xlen / 2, sdl_state_t.screen_ylen / 2);
+                            _ = C.SDL_SetWindowRelativeMouseMode(app.sdl.window, false) or unreachable;
+                        }
+                    },
+                    else => {},
+                },
+                C.SDL_EVENT_MOUSE_BUTTON_DOWN => switch (ev.button.button) {
+                    C.SDL_BUTTON_LEFT => {
+                        // Grab mouse
+                        if (!C.SDL_GetWindowRelativeMouseMode(app.sdl.window)) {
+                            _ = C.SDL_SetWindowRelativeMouseMode(app.sdl.window, true) or unreachable;
+                        }
+                    },
                     else => {},
                 },
                 else => {},
