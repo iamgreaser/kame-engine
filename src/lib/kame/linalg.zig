@@ -102,6 +102,30 @@ pub fn vec_t(comptime Tin: type, comptime Nin: u8) type {
         pub const T = Tin;
         pub const N = Nin;
         a: [N]T,
+
+        pub fn v2(n0: T, n1: T) Self {
+            return .{ .a = switch (N) {
+                2 => .{ n0, n1 },
+                3 => .{ n0, n1, 0 },
+                4 => .{ n0, n1, 0, 1 },
+                else => @compileError("cannot store 2 elements in vector type " ++ @typeName(Self)),
+            } };
+        }
+
+        pub fn v3(n0: T, n1: T, n2: T) Self {
+            return .{ .a = switch (N) {
+                3 => .{ n0, n1, n2 },
+                4 => .{ n0, n1, n2, 1 },
+                else => @compileError("cannot store 2 elements in vector type " ++ @typeName(Self)),
+            } };
+        }
+
+        pub fn v4(n0: T, n1: T, n2: T, n3: T) Self {
+            return .{ .a = switch (N) {
+                4 => .{ n0, n1, n2, n3 },
+                else => @compileError("cannot store 2 elements in vector type " ++ @typeName(Self)),
+            } };
+        }
     };
 }
 

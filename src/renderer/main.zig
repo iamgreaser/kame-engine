@@ -106,9 +106,9 @@ const va_meshes_t = extern struct {
 };
 // std140 layout required so it can be repurposed as a UBO
 const va_main_t = extern struct {
-    v: [3]f32,
+    v: vec3f32,
     vpad: [1]f32 = @splat(0.0),
-    c: [3]f32,
+    c: vec3f32,
     cpad: [1]f32 = @splat(0.0),
 };
 
