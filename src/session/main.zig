@@ -179,7 +179,7 @@ fn app_init(app: *app_t, sa: *app_interface_t, init: std.process.Init) !void {
     };
 }
 
-pub fn add_cube(app: *app_t, size: vec3f32, color: vec3f32, mat_model: mat4f32) !void {
+pub fn add_box(app: *app_t, size: vec3f32, color: vec3f32, mat_model: mat4f32) !void {
     const b = size.mul(0.5);
     const a = b.neg();
     const c0 = color.mul(1.0);
@@ -245,7 +245,7 @@ pub fn add_cube(app: *app_t, size: vec3f32, color: vec3f32, mat_model: mat4f32) 
         .len = indices.len,
     });
 }
-test add_cube {
+test add_box {
     var app: app_t = .{
         .allocator = std.testing.allocator,
         .io = std.testing.io,
@@ -254,8 +254,8 @@ test add_cube {
     defer app.app_deinit();
     // Add 2 basic cubes
     try std.testing.expectEqual(0, app.va_meshes.al.items.len);
-    try app.add_cube(.v3(2.0, 2.0, 2.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(.v3(0.0, 0.0, 0.0)).rotate(3.141593 / 4.0, .x));
-    try app.add_cube(.v3(2.0, 2.0, 2.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(.v3(0.0, 3.0, -3.0)).rotate(3.141593 / 4.0, .y));
+    try app.add_box(.v3(2.0, 2.0, 2.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(.v3(0.0, 0.0, 0.0)).rotate(3.141593 / 4.0, .x));
+    try app.add_box(.v3(2.0, 2.0, 2.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(.v3(0.0, 3.0, -3.0)).rotate(3.141593 / 4.0, .y));
     try std.testing.expectEqual(2, app.va_meshes.al.items.len);
     // Check the faces
     for (app.va_meshes.al.items) |*mesh| {
@@ -291,18 +291,18 @@ test add_cube {
 fn app_post_init(app: *app_t) !void {
     // Set up our vertex arrays
     // Floor
-    try app.add_cube(
+    try app.add_box(
         .v3(100.0, 0.5, 100.0),
         .v3(0.5, 0.5, 0.5),
         mat4f32.identity.translate(.v3(0.0, -0.5 / 2.0, 0.0)),
     );
     // Test cubes
-    try app.add_cube(
+    try app.add_box(
         .v3(2.0, 2.0, 2.0),
         .v3(0.9, 0.9, 0.9),
         mat4f32.identity.translate(.v3(1.0, 1.0, -5.0)).rotate(3.141593 / 4.0, .y),
     );
-    try app.add_cube(
+    try app.add_box(
         .v3(2.0, 2.0, 2.0),
         .v3(0.6, 0.3, 0.9),
         mat4f32.identity.translate(.v3(3.0, 4.0, -8.0)).rotate(3.141593 / 4.0, .y),
@@ -313,7 +313,7 @@ fn app_post_init(app: *app_t) !void {
         const fi: f32 = @floatFromInt(i);
         const pitch: f32 = 0.5;
         const height: f32 = 0.25 * (fi + 1);
-        try app.add_cube(
+        try app.add_box(
             .v3(pitch, height, 4.0),
             .v3(0.6, 0.4, 0.2),
             mat4f32.identity.translate(.v3(6.0 - (fi * pitch), height / 2.0, -12.0)),
