@@ -170,12 +170,47 @@ pub fn vec_t(comptime Tin: type, comptime Nin: u8) type {
                 }
             } else {
                 // vector x scalar
-                var result: Self = .{ .a = @splat(0) };
-                for (&result.a, &l.a) |*d, s| {
+                var v: Self = .{ .a = @splat(0) };
+                for (&v.a, &l.a) |*d, s| {
                     d.* = s * r;
                 }
-                return result;
+                return v;
             }
+        }
+
+        pub fn cross(l: Self, r: Self) Self {
+            if (!(N == 3)) @compileError("cross product needs a 3-element vector (no, I'm not about to implement the 7D cross product here)");
+            var v: Self = .{ .a = @splat(0) };
+            for (&v.a, 0..) |*d, n0| {
+                const n1 = (n0 + 1) % 3;
+                const n2 = (n0 + 2) % 3;
+                d.* = (l.a[n1] * r.a[n2]) - (l.a[n2] * r.a[n1]);
+            }
+            return v;
+        }
+
+        pub fn add(l: Self, r: Self) Self {
+            var v: Self = .{ .a = @splat(0) };
+            for (&v.a, &l.a, &r.a) |*d, sa, sb| {
+                d.* = sa + sb;
+            }
+            return v;
+        }
+
+        pub fn sub(l: Self, r: Self) Self {
+            var v: Self = .{ .a = @splat(0) };
+            for (&v.a, &l.a, &r.a) |*d, sa, sb| {
+                d.* = sa - sb;
+            }
+            return v;
+        }
+
+        pub fn dot(l: Self, r: Self) T {
+            var v: T = 0;
+            for (&l.a, &r.a) |sa, sb| {
+                v += sa * sb;
+            }
+            return v;
         }
     };
 }

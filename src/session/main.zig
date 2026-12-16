@@ -228,7 +228,7 @@ pub fn add_cube(app: *app_t, a: vec3f32, b: vec3f32, color: vec3f32, mat_model: 
     };
     // Allocate stuff
     const vertex_offs: i32 = @intCast(app.va_vertex.al.items.len);
-    const index_offs: u32 = @intCast(app.va_index.al.items.len);
+    const index_offs: u32 = @intCast(app.va_index.al.items.len * @sizeOf(@TypeOf(app.va_index.al.items[0])));
     try app.va_vertex.al.appendSlice(app.allocator, &vertices);
     var indices: [((4 + 1) * @divExact(vertices.len, 4)) - 1]i32 = undefined;
     for (&indices, 0..) |*d, i| {
@@ -243,6 +243,48 @@ pub fn add_cube(app: *app_t, a: vec3f32, b: vec3f32, color: vec3f32, mat_model: 
         .len = indices.len,
     });
 }
+test add_cube {
+    var app: app_t = .{
+        .allocator = std.testing.allocator,
+        .io = std.testing.io,
+        .sa = undefined,
+    };
+    defer app.app_deinit();
+    // Add 2 basic cubes
+    try std.testing.expectEqual(0, app.va_meshes.al.items.len);
+    try app.add_cube(.v3(-1.0, -1.0, -1.0), .v3(1.0, 1.0, 1.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(0.0, 0.0, 0.0).rotate(3.141593 / 4.0, 0, 1, 0));
+    try app.add_cube(.v3(-1.0, -1.0, -1.0), .v3(1.0, 1.0, 1.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(0.0, 3.0, -3.0).rotate(3.141593 / 4.0, 0, 1, 0));
+    try std.testing.expectEqual(2, app.va_meshes.al.items.len);
+    // Check the faces
+    for (app.va_meshes.al.items) |*mesh| {
+        const L = app.va_index.al.items[mesh.offset..][0..mesh.len];
+        var flip: bool = false;
+        for (L[0 .. L.len - 2], L[1 .. L.len - 1], L[2..]) |ai, bci, cbi| {
+            // Ensure this isn't a primitive restart
+            if (ai == -1 or bci == -1 or cbi == -1) {
+                // If it is, we need to reset the flip flag.
+                flip = false;
+                continue;
+            }
+            // Swap b,c for every second triangle
+            const bi = if (flip) bci else cbi;
+            const ci = if (flip) cbi else bci;
+            flip = !flip;
+            // Fetch vertices
+            const a = app.va_vertex.al.items[@intCast(ai)].v;
+            const b = app.va_vertex.al.items[@intCast(bi)].v;
+            const c = app.va_vertex.al.items[@intCast(ci)].v;
+            // Compute cross product
+            const v0 = b.sub(a);
+            const v1 = c.sub(a);
+            const cp = v1.cross(v0);
+            // Ensure this is facing away from the cube centre
+            const dp = cp.dot(a);
+            errdefer std.testing.failPrint("cross {any} {any} {any} must be > 0\n", .{ a, cp, dp });
+            try std.testing.expect(dp > 0);
+        }
+    }
+}
 
 fn app_post_init(app: *app_t) !void {
     // Set up our vertex arrays
@@ -252,6 +294,12 @@ fn app_post_init(app: *app_t) !void {
         .v3(0.9, 0.9, 0.9),
         mat4f32.identity.translate(0.0, 0.0, 0.0).rotate(3.141593 / 4.0, 0, 1, 0),
     );
+    try app.add_cube(
+        .v3(-1.0, -1.0, -1.0),
+        .v3(1.0, 1.0, 1.0),
+        .v3(0.6, 0.3, 0.9),
+        mat4f32.identity.translate(0.0, 3.0, -3.0).rotate(3.141593 / 4.0, 0, 1, 0),
+    );
 }
 
 fn app_deinit(app: *app_t) void {
@@ -259,6 +307,9 @@ fn app_deinit(app: *app_t) void {
         defer app.renderer_api = null;
         cl.deinit(app.io);
     }
+    app.va_meshes.al.clearAndFree(app.allocator);
+    app.va_index.al.clearAndFree(app.allocator);
+    app.va_vertex.al.clearAndFree(app.allocator);
 }
 
 fn app_on_client_upsert(app: *app_t, node_id: u16, tcp_server_port: u16, type_id: []const u8) anyerror!void {
