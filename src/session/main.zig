@@ -307,6 +307,18 @@ fn app_post_init(app: *app_t) !void {
         .v3(0.6, 0.3, 0.9),
         mat4f32.identity.translate(.v3(3.0, 4.0, -8.0)).rotate(3.141593 / 4.0, .y),
     );
+
+    // Hey look, stairs!
+    for (0..(20 - 1)) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const pitch: f32 = 0.5;
+        const height: f32 = 0.25 * (fi + 1);
+        try app.add_cube(
+            .v3(pitch, height, 4.0),
+            .v3(0.6, 0.4, 0.2),
+            mat4f32.identity.translate(.v3(6.0 - (fi * pitch), height / 2.0, -12.0)),
+        );
+    }
 }
 
 fn app_deinit(app: *app_t) void {
