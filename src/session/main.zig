@@ -191,19 +191,19 @@ fn app_post_init(app: *app_t) !void {
     // Set up our vertex arrays
     // Floor
     try app.add_box(
-        .v3(100.0, 0.5, 100.0),
-        .v3(0.5, 0.5, 0.5),
+        .{ .size = .v3(100.0, 0.5, 100.0) },
+        .{ .unlit = .{ .color = .v3(0.5, 0.5, 0.5) } },
         mat4f32.identity.translate(.v3(0.0, -0.5 / 2.0, 0.0)),
     );
     // Test cubes
     try app.add_box(
-        .v3(2.0, 2.0, 2.0),
-        .v3(0.9, 0.9, 0.9),
+        .{ .size = .v3(2.0, 2.0, 2.0) },
+        .{ .unlit = .{ .color = .v3(0.9, 0.9, 0.9) } },
         mat4f32.identity.translate(.v3(1.0, 1.0, -5.0)).rotate(3.141593 / 4.0, .y),
     );
     try app.add_box(
-        .v3(2.0, 2.0, 2.0),
-        .v3(0.6, 0.3, 0.9),
+        .{ .size = .v3(2.0, 2.0, 2.0) },
+        .{ .unlit = .{ .color = .v3(0.6, 0.3, 0.9) } },
         mat4f32.identity.translate(.v3(3.0, 4.0, -8.0)).rotate(3.141593 / 4.0, .y),
     );
 
@@ -213,8 +213,8 @@ fn app_post_init(app: *app_t) !void {
         const pitch: f32 = 0.5;
         const height: f32 = 0.25 * (fi + 1);
         try app.add_box(
-            .v3(pitch, height, 4.0),
-            .v3(0.6, 0.4, 0.2),
+            .{ .size = .v3(pitch, height, 4.0) },
+            .{ .unlit = .{ .color = .v3(0.6, 0.4, 0.2) } },
             mat4f32.identity.translate(.v3(6.0 - (fi * pitch), height / 2.0, -12.0)),
         );
     }
@@ -223,10 +223,8 @@ fn app_post_init(app: *app_t) !void {
     {
         const radius = 0.4;
         try app.add_cylinder(
-            vec3f32.y.mul(1.6),
-            radius,
-            20,
-            .v3(0.3, 0.6, 0.4),
+            .{ .span = vec3f32.y.mul(1.6), .radius = radius, .faces = 20 },
+            .{ .unlit = .{ .color = .v3(0.3, 0.6, 0.4) } },
             mat4f32.identity.translate(.v3(6.0 + (0.5 / 2.0) + radius, 1.6 / 2.0, -12.0)),
         );
     }

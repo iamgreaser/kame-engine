@@ -15,14 +15,36 @@ const va_main_t = app_t.va_main_t;
 const va_index_t = app_t.va_index_t;
 const va_meshes_t = app_t.va_meshes_t;
 
-pub fn add_box(app: *app_t, size: vec3f32, color: vec3f32, mat_model: mat4f32) !void {
-    const b = size.mul(1.0 / 2.0);
+pub const material_type_t = enum(u16) {
+    unlit,
+};
+pub const material_t = union(material_type_t) {
+    unlit: extern struct {
+        color: vec3f32,
+
+        pub fn f_unlit_color(self: *const @This()) vec3f32 {
+            return self.color;
+        }
+    },
+
+    pub fn unlit_color(self: *const @This()) vec3f32 {
+        switch (self.*) {
+            inline else => |d| return d.f_unlit_color(),
+        }
+    }
+};
+
+pub const box_mesh_t = struct {
+    size: vec3f32,
+};
+pub fn add_box(app: *app_t, box: box_mesh_t, material: material_t, mat_model: mat4f32) !void {
+    const b = box.size.mul(1.0 / 2.0);
     const a = b.neg();
-    const c0 = color.mul(1.0);
-    const c1 = color.mul(0.8);
-    const c2 = color.mul(0.6);
-    const c3 = color.mul(0.5);
-    const c4 = color.mul(0.4);
+    const c0 = material.unlit_color().mul(1.0);
+    const c1 = material.unlit_color().mul(0.8);
+    const c2 = material.unlit_color().mul(0.6);
+    const c3 = material.unlit_color().mul(0.5);
+    const c4 = material.unlit_color().mul(0.4);
     const xa: f32 = a.a[0];
     const ya: f32 = a.a[1];
     const za: f32 = a.a[2];
@@ -90,16 +112,29 @@ test add_box {
     defer app.app_deinit();
     // Add 2 basic cubes
     try std.testing.expectEqual(0, app.va_meshes.al.items.len);
-    try app.add_box(.v3(2.0, 2.0, 2.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(.v3(0.0, 0.0, 0.0)).rotate(3.141593 / 4.0, .x));
-    try app.add_box(.v3(2.0, 2.0, 2.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(.v3(0.0, 3.0, -3.0)).rotate(3.141593 / 4.0, .y));
+    try app.add_box(
+        .{ .size = .v3(2.0, 2.0, 2.0) },
+        .{ .unlit = .{ .color = .v3(0.9, 0.9, 0.9) } },
+        mat4f32.identity.translate(.v3(0.0, 0.0, 0.0)).rotate(3.141593 / 4.0, .x),
+    );
+    try app.add_box(
+        .{ .size = .v3(2.0, 2.0, 2.0) },
+        .{ .unlit = .{ .color = .v3(0.9, 0.9, 0.9) } },
+        mat4f32.identity.translate(.v3(0.0, 3.0, -3.0)).rotate(3.141593 / 4.0, .y),
+    );
     try std.testing.expectEqual(2, app.va_meshes.al.items.len);
     // Check the faces
     try test_faces_are_outwards(&app);
 }
 
-pub fn add_cylinder(app: *app_t, extent: vec3f32, radius: f32, faces: u32, color: vec3f32, mat_model: mat4f32) !void {
+pub const cylinder_mesh_t = struct {
+    span: vec3f32,
+    radius: f32,
+    faces: u8,
+};
+pub fn add_cylinder(app: *app_t, cylinder: cylinder_mesh_t, material: material_t, mat_model: mat4f32) !void {
     // Half-extents
-    const he = extent.mul(1.0 / 2.0);
+    const he = cylinder.span.mul(1.0 / 2.0);
     // Direction to form reference from
     // Aim for Y unless Y is most prominent in which case we aim for X instead
     const abs_each = vec3f32.v3(@abs(he.a[0]), @abs(he.a[1]), @abs(he.a[2]));
@@ -108,12 +143,12 @@ pub fn add_cylinder(app: *app_t, extent: vec3f32, radius: f32, faces: u32, color
     else
         vec3f32.y;
     // Perpendicular vectors
-    const vs = he.cross(ref).normalize().mul(radius);
-    const vc = vs.cross(he).normalize().mul(radius);
+    const vs = he.cross(ref).normalize().mul(cylinder.radius);
+    const vc = vs.cross(he).normalize().mul(cylinder.radius);
 
-    const c0 = color.mul(1.0);
-    const c1 = color.mul(0.8);
-    const c2 = color.mul(0.6);
+    const c0 = material.unlit_color().mul(1.0);
+    const c1 = material.unlit_color().mul(0.8);
+    const c2 = material.unlit_color().mul(0.6);
 
     // Allocate stuff
     const vertex_offs: i32 = @intCast(app.va_vertex.al.items.len);
@@ -122,20 +157,20 @@ pub fn add_cylinder(app: *app_t, extent: vec3f32, radius: f32, faces: u32, color
     errdefer app.va_index.al.shrinkRetainingCapacity(@intCast(index_offs));
 
     // Assign vertices
-    var vertices = try app.va_vertex.al.addManyAsSlice(app.allocator, 4 * faces);
+    var vertices = try app.va_vertex.al.addManyAsSlice(app.allocator, 4 * cylinder.faces);
     // TODO: Handle cylinder caps
     var indices = try app.va_index.al.addManyAsSlice(
         app.allocator,
         // curved part, "top" cap, "bottom" cap
-        (2 * (faces + 1)) + 1 + faces + 1 + faces,
+        (2 * (cylinder.faces + 1)) + 1 + cylinder.faces + 1 + cylinder.faces,
     );
     // Move from positive to negative
-    for (0..faces) |i| {
-        const ang = (@as(f32, @floatFromInt(i)) * 3.141593 * 2.0) / @as(f32, @floatFromInt(faces));
+    for (0..cylinder.faces) |i| {
+        const ang = (@as(f32, @floatFromInt(i)) * 3.141593 * 2.0) / @as(f32, @floatFromInt(cylinder.faces));
         const v0 = &vertices[(i * 2) + 0];
         const v1 = &vertices[(i * 2) + 1];
-        const vtop = &vertices[((i + faces) * 2) + 0];
-        const vbot = &vertices[((i + faces) * 2) + 1];
+        const vtop = &vertices[((i + cylinder.faces) * 2) + 0];
+        const vbot = &vertices[((i + cylinder.faces) * 2) + 1];
         const base = vs.mul(@sin(ang)).add(vc.mul(@cos(ang)));
         v0.* = .{ .v = base.add(he), .c = c1 };
         v1.* = .{ .v = base.sub(he), .c = c1 };
@@ -144,19 +179,19 @@ pub fn add_cylinder(app: *app_t, extent: vec3f32, radius: f32, faces: u32, color
         indices[(i * 2) + 0] = vertex_offs + @as(i32, @intCast((i * 2) + 0));
         indices[(i * 2) + 1] = vertex_offs + @as(i32, @intCast((i * 2) + 1));
     }
-    indices[(faces * 2) + 0] = vertex_offs + 0;
-    indices[(faces * 2) + 1] = vertex_offs + 1;
-    indices[(faces * 2) + 2] = -1;
+    indices[(cylinder.faces * 2) + 0] = vertex_offs + 0;
+    indices[(cylinder.faces * 2) + 1] = vertex_offs + 1;
+    indices[(cylinder.faces * 2) + 2] = -1;
     // Do caps
-    const itop = indices[(2 * (faces + 1)) + 1 ..];
-    itop[faces] = -1;
-    const ibot = itop[faces + 1 ..];
-    for (0..faces) |i| {
+    const itop = indices[(2 * (cylinder.faces + 1)) + 1 ..];
+    itop[cylinder.faces] = -1;
+    const ibot = itop[cylinder.faces + 1 ..];
+    for (0..cylinder.faces) |i| {
         const ii: i32 = @intCast(i >> 1);
-        const id0 = if ((i & 1) != 0) ii else @as(i32, @intCast(faces)) - 1 - ii;
-        const id1 = if ((i & 1) == 0) ii else @as(i32, @intCast(faces)) - 1 - ii;
-        itop[i] = vertex_offs + ((id0 + @as(i32, @intCast(faces))) * 2) + 0;
-        ibot[i] = vertex_offs + ((id1 + @as(i32, @intCast(faces))) * 2) + 1;
+        const id0 = if ((i & 1) != 0) ii else @as(i32, @intCast(cylinder.faces)) - 1 - ii;
+        const id1 = if ((i & 1) == 0) ii else @as(i32, @intCast(cylinder.faces)) - 1 - ii;
+        itop[i] = vertex_offs + ((id0 + @as(i32, @intCast(cylinder.faces))) * 2) + 0;
+        ibot[i] = vertex_offs + ((id1 + @as(i32, @intCast(cylinder.faces))) * 2) + 1;
     }
     try app.va_meshes.al.append(app.allocator, .{
         .mat_model = mat_model,
@@ -173,13 +208,21 @@ test add_cylinder {
     defer app.app_deinit();
     // Add some basic cylinders
     try std.testing.expectEqual(0, app.va_meshes.al.items.len);
-    try app.add_cylinder(vec3f32.y.mul(1.6), 0.5, 20, .v3(0.3, 0.6, 0.4), mat4f32.identity.translate(.v3(6.5, 1.6 / 2.0, -12.0)));
-    try app.add_cylinder(vec3f32.x.mul(1.6), 0.5, 20, .v3(0.3, 0.6, 0.4), mat4f32.identity.translate(.v3(6.5, 1.6 / 2.0, -12.0)));
-    try app.add_cylinder(vec3f32.z.mul(1.6), 0.5, 20, .v3(0.3, 0.6, 0.4), mat4f32.identity.translate(.v3(6.5, 1.6 / 2.0, -12.0)));
-    try app.add_cylinder(vec3f32.y.mul(-1.6), 0.5, 20, .v3(0.3, 0.6, 0.4), mat4f32.identity.translate(.v3(6.5, 1.6 / 2.0, -12.0)));
-    try app.add_cylinder(vec3f32.x.mul(-1.6), 0.5, 20, .v3(0.3, 0.6, 0.4), mat4f32.identity.translate(.v3(6.5, 1.6 / 2.0, -12.0)));
-    try app.add_cylinder(vec3f32.z.mul(-1.6), 0.5, 20, .v3(0.3, 0.6, 0.4), mat4f32.identity.translate(.v3(6.5, 1.6 / 2.0, -12.0)));
-    try app.add_cylinder(vec3f32.v3(0.3, 0.3, 0.3).normalize().mul(-3.0), 0.5, 20, .v3(0.3, 0.6, 0.4), mat4f32.identity);
+    for (&[_]cylinder_mesh_t{
+        .{ .span = vec3f32.y.mul(1.6), .radius = 0.5, .faces = 20 },
+        .{ .span = vec3f32.x.mul(1.6), .radius = 0.5, .faces = 20 },
+        .{ .span = vec3f32.z.mul(1.6), .radius = 0.5, .faces = 20 },
+        .{ .span = vec3f32.y.mul(-1.6), .radius = 0.5, .faces = 20 },
+        .{ .span = vec3f32.x.mul(-1.6), .radius = 0.5, .faces = 20 },
+        .{ .span = vec3f32.z.mul(-1.6), .radius = 0.5, .faces = 20 },
+        .{ .span = vec3f32.v3(0.3, 0.3, 0.3).normalize().mul(-3.0), .radius = 0.5, .faces = 20 },
+    }) |cylinder| {
+        try app.add_cylinder(
+            cylinder,
+            .{ .unlit = .{ .color = .v3(0.3, 0.6, 0.4) } },
+            mat4f32.identity.translate(.v3(6.5, 1.6 / 2.0, -12.0)),
+        );
+    }
     try std.testing.expectEqual(7, app.va_meshes.al.items.len);
     // Check the faces
     try test_faces_are_outwards(&app);
