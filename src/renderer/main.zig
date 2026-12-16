@@ -52,7 +52,7 @@ mat_proj: mat4f32 = .{ .a = .{
     .{ 0.0, 0.0, zfar / (znear - zfar), -1.0 },
     .{ 0.0, 0.0, (znear * zfar) / (znear - zfar), 0.0 },
 } },
-mat_view: mat4f32 = mat4f32.identity.translate(1.0, -1.7, -5.0),
+mat_view: mat4f32 = mat4f32.identity.translate(0.0, -1.55, 0.0),
 mat_model: mat4f32 = .identity,
 
 cam_pressed_xn: bool = false,
