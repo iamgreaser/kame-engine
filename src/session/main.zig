@@ -257,7 +257,7 @@ test add_cube {
     try std.testing.expectEqual(2, app.va_meshes.al.items.len);
     // Check the faces
     for (app.va_meshes.al.items) |*mesh| {
-        const L = app.va_index.al.items[mesh.offset..][0..mesh.len];
+        const L = app.va_index.al.items[@divExact(mesh.offset, @sizeOf(@TypeOf(app.va_index.al.items[0])))..][0..mesh.len];
         var flip: bool = false;
         for (L[0 .. L.len - 2], L[1 .. L.len - 1], L[2..]) |ai, bci, cbi| {
             // Ensure this isn't a primitive restart
