@@ -152,6 +152,10 @@ pub fn vec_t(comptime Tin: type, comptime Nin: u8) type {
         pub const z: Self = .v3(0.0, 0.0, 1.0);
         a: [N]T,
 
+        pub fn splat(v: T) Self {
+            return .{ .a = @splat(v) };
+        }
+
         pub fn v2(n0: T, n1: T) Self {
             return .{ .a = switch (N) {
                 2 => .{ n0, n1 },
@@ -237,6 +241,10 @@ pub fn vec_t(comptime Tin: type, comptime Nin: u8) type {
 
         pub fn neg(v: Self) Self {
             return Self.zero.sub(v);
+        }
+
+        pub fn normalize(v: Self) Self {
+            return v.mul(1.0 / @max(0.0000001, v.length()));
         }
     };
 }

@@ -13,6 +13,10 @@ const mat4f32 = kame.linalg.mat4f32;
 
 const app_t = @This();
 
+const shapes = @import("shapes.zig");
+pub const add_box = shapes.add_box;
+pub const add_cylinder = shapes.add_cylinder;
+
 //
 // Variables
 //
@@ -115,7 +119,7 @@ fn va_ref_t(comptime T: type) type {
 // Vertex array (VA) types
 //
 // std140 layout required so it can be repurposed as a UBO
-const va_meshes_t = extern struct {
+pub const va_meshes_t = extern struct {
     mat_model: mat4f32,
     offset: u32,
     offset_pad: [3]f32 = @splat(0.0),
@@ -123,9 +127,9 @@ const va_meshes_t = extern struct {
     len_pad: [3]f32 = @splat(0.0),
 };
 // std140 layout required so it can be repurposed as a UBO (what I'm saying is, this needs to be a 32-bit integer)
-const va_index_t = i32;
+pub const va_index_t = i32;
 // std140 layout required so it can be repurposed as a UBO
-const va_main_t = extern struct {
+pub const va_main_t = extern struct {
     v: vec3f32,
     vpad: [1]f32 = @splat(0.0),
     c: vec3f32,
@@ -179,115 +183,6 @@ fn app_init(app: *app_t, sa: *app_interface_t, init: std.process.Init) !void {
     };
 }
 
-pub fn add_box(app: *app_t, size: vec3f32, color: vec3f32, mat_model: mat4f32) !void {
-    const b = size.mul(0.5);
-    const a = b.neg();
-    const c0 = color.mul(1.0);
-    const c1 = color.mul(0.8);
-    const c2 = color.mul(0.6);
-    const c3 = color.mul(0.5);
-    const c4 = color.mul(0.4);
-    const xa: f32 = a.a[0];
-    const ya: f32 = a.a[1];
-    const za: f32 = a.a[2];
-    const xb: f32 = b.a[0];
-    const yb: f32 = b.a[1];
-    const zb: f32 = b.a[2];
-    // Arrange these based on texcoords: BL, BR, TL, TR
-    // +Y,-Y are tilted 90 degrees from +Z (frontmost face)
-    // +Z,-X,-Z,+X rotates around Y axis
-    const vertices = [_]va_main_t{
-        // +Y
-        .{ .v = .v3(xa, yb, zb), .c = c0 },
-        .{ .v = .v3(xb, yb, zb), .c = c0 },
-        .{ .v = .v3(xa, yb, za), .c = c0 },
-        .{ .v = .v3(xb, yb, za), .c = c0 },
-        // -Y
-        .{ .v = .v3(xa, ya, za), .c = c4 },
-        .{ .v = .v3(xb, ya, za), .c = c4 },
-        .{ .v = .v3(xa, ya, zb), .c = c4 },
-        .{ .v = .v3(xb, ya, zb), .c = c4 },
-        // +Z
-        .{ .v = .v3(xa, ya, zb), .c = c1 },
-        .{ .v = .v3(xb, ya, zb), .c = c1 },
-        .{ .v = .v3(xa, yb, zb), .c = c1 },
-        .{ .v = .v3(xb, yb, zb), .c = c1 },
-        // -X
-        .{ .v = .v3(xa, ya, za), .c = c2 },
-        .{ .v = .v3(xa, ya, zb), .c = c2 },
-        .{ .v = .v3(xa, yb, za), .c = c2 },
-        .{ .v = .v3(xa, yb, zb), .c = c2 },
-        // -Z
-        .{ .v = .v3(xb, ya, za), .c = c3 },
-        .{ .v = .v3(xa, ya, za), .c = c3 },
-        .{ .v = .v3(xb, yb, za), .c = c3 },
-        .{ .v = .v3(xa, yb, za), .c = c3 },
-        // +X
-        .{ .v = .v3(xb, ya, zb), .c = c2 },
-        .{ .v = .v3(xb, ya, za), .c = c2 },
-        .{ .v = .v3(xb, yb, zb), .c = c2 },
-        .{ .v = .v3(xb, yb, za), .c = c2 },
-    };
-    // Allocate stuff
-    const vertex_offs: i32 = @intCast(app.va_vertex.al.items.len);
-    const index_offs: u32 = @intCast(app.va_index.al.items.len * @sizeOf(@TypeOf(app.va_index.al.items[0])));
-    try app.va_vertex.al.appendSlice(app.allocator, &vertices);
-    var indices: [((4 + 1) * @divExact(vertices.len, 4)) - 1]i32 = undefined;
-    for (&indices, 0..) |*d, i| {
-        const quad_idx: i32 = @intCast(@divFloor(i, 5));
-        const vi: i32 = @intCast(@mod(i, 5));
-        d.* = if (vi < 4) vertex_offs + (quad_idx * 4) + vi else -1;
-    }
-    try app.va_index.al.appendSlice(app.allocator, &indices);
-    try app.va_meshes.al.append(app.allocator, .{
-        .mat_model = mat_model,
-        .offset = index_offs,
-        .len = indices.len,
-    });
-}
-test add_box {
-    var app: app_t = .{
-        .allocator = std.testing.allocator,
-        .io = std.testing.io,
-        .sa = undefined,
-    };
-    defer app.app_deinit();
-    // Add 2 basic cubes
-    try std.testing.expectEqual(0, app.va_meshes.al.items.len);
-    try app.add_box(.v3(2.0, 2.0, 2.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(.v3(0.0, 0.0, 0.0)).rotate(3.141593 / 4.0, .x));
-    try app.add_box(.v3(2.0, 2.0, 2.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(.v3(0.0, 3.0, -3.0)).rotate(3.141593 / 4.0, .y));
-    try std.testing.expectEqual(2, app.va_meshes.al.items.len);
-    // Check the faces
-    for (app.va_meshes.al.items) |*mesh| {
-        const L = app.va_index.al.items[@divExact(mesh.offset, @sizeOf(@TypeOf(app.va_index.al.items[0])))..][0..mesh.len];
-        var flip: bool = false;
-        for (L[0 .. L.len - 2], L[1 .. L.len - 1], L[2..]) |ai, bci, cbi| {
-            // Ensure this isn't a primitive restart
-            if (ai == -1 or bci == -1 or cbi == -1) {
-                // If it is, we need to reset the flip flag.
-                flip = false;
-                continue;
-            }
-            // Swap b,c for every second triangle
-            const bi = if (flip) bci else cbi;
-            const ci = if (flip) cbi else bci;
-            flip = !flip;
-            // Fetch vertices
-            const a = app.va_vertex.al.items[@intCast(ai)].v;
-            const b = app.va_vertex.al.items[@intCast(bi)].v;
-            const c = app.va_vertex.al.items[@intCast(ci)].v;
-            // Compute cross product
-            const v0 = b.sub(a);
-            const v1 = c.sub(a);
-            const cp = v1.cross(v0);
-            // Ensure this is facing away from the cube centre
-            const dp = cp.dot(a);
-            errdefer std.testing.failPrint("cross {any} {any} {any} must be > 0\n", .{ a, cp, dp });
-            try std.testing.expect(dp > 0);
-        }
-    }
-}
-
 fn app_post_init(app: *app_t) !void {
     // Set up our vertex arrays
     // Floor
@@ -319,6 +214,14 @@ fn app_post_init(app: *app_t) !void {
             mat4f32.identity.translate(.v3(6.0 - (fi * pitch), height / 2.0, -12.0)),
         );
     }
+
+    // Here's a cylinder.
+    try app.add_cylinder(
+        vec3f32.y.mul(1.6),
+        0.5,
+        .v3(0.3, 0.6, 0.4),
+        mat4f32.identity.translate(.v3(6.5, 1.6 / 2.0, -12.0)),
+    );
 }
 
 fn app_deinit(app: *app_t) void {
