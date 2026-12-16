@@ -17,6 +17,10 @@ const shapes = @import("shapes.zig");
 pub const add_box = shapes.add_box;
 pub const add_cylinder = shapes.add_cylinder;
 
+test {
+    _ = shapes;
+}
+
 //
 // Variables
 //
@@ -221,13 +225,14 @@ fn app_post_init(app: *app_t) !void {
         try app.add_cylinder(
             vec3f32.y.mul(1.6),
             radius,
+            20,
             .v3(0.3, 0.6, 0.4),
             mat4f32.identity.translate(.v3(6.0 + (0.5 / 2.0) + radius, 1.6 / 2.0, -12.0)),
         );
     }
 }
 
-fn app_deinit(app: *app_t) void {
+pub fn app_deinit(app: *app_t) void {
     if (app.renderer_api) |*cl| {
         defer app.renderer_api = null;
         cl.deinit(app.io);

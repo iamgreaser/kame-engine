@@ -16,7 +16,7 @@ const va_index_t = app_t.va_index_t;
 const va_meshes_t = app_t.va_meshes_t;
 
 pub fn add_box(app: *app_t, size: vec3f32, color: vec3f32, mat_model: mat4f32) !void {
-    const b = size.mul(0.5);
+    const b = size.mul(1.0 / 2.0);
     const a = b.neg();
     const c0 = color.mul(1.0);
     const c1 = color.mul(0.8);
@@ -94,17 +94,64 @@ test add_box {
     try app.add_box(.v3(2.0, 2.0, 2.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(.v3(0.0, 3.0, -3.0)).rotate(3.141593 / 4.0, .y));
     try std.testing.expectEqual(2, app.va_meshes.al.items.len);
     // Check the faces
-    try test_faces_are_outwards(app);
+    try test_faces_are_outwards(&app);
 }
 
-pub fn add_cylinder(app: *app_t, extent: vec3f32, radius: f32, color: vec3f32, mat_model: mat4f32) !void {
-    // TODO!
-    const sphere = vec3f32.splat(radius * 2.0);
-    try app.add_box(
-        extent.add(sphere.sub(extent.normalize().mul(sphere.dot(extent.normalize())))),
-        color,
-        mat_model,
+pub fn add_cylinder(app: *app_t, extent: vec3f32, radius: f32, faces: u32, color: vec3f32, mat_model: mat4f32) !void {
+    // Half-extents
+    const he = extent.mul(1.0 / 2.0);
+    // Direction to form reference from
+    // Aim for Y unless Y is most prominent in which case we aim for X instead
+    const abs_each = vec3f32.v3(@abs(he.a[0]), @abs(he.a[1]), @abs(he.a[2]));
+    const ref = if (abs_each.a[1] > abs_each.a[2] and abs_each.a[1] > abs_each.a[0])
+        vec3f32.x
+    else
+        vec3f32.y;
+    // Perpendicular vectors
+    const vs = he.cross(ref).normalize().mul(radius);
+    const vc = vs.cross(he).normalize().mul(radius);
+
+    //const c0 = color.mul(1.0);
+    const c1 = color.mul(0.8);
+    //const c2 = color.mul(0.6);
+
+    // Allocate stuff
+    const vertex_offs: i32 = @intCast(app.va_vertex.al.items.len);
+    errdefer app.va_vertex.al.shrinkRetainingCapacity(@intCast(vertex_offs));
+    const index_offs: u32 = @intCast(app.va_index.al.items.len * @sizeOf(@TypeOf(app.va_index.al.items[0])));
+    errdefer app.va_index.al.shrinkRetainingCapacity(@intCast(index_offs));
+
+    // Assign vertices
+    var vertices = try app.va_vertex.al.addManyAsSlice(app.allocator, 2 * faces);
+    // TODO: Handle cylinder caps
+    var indices = try app.va_index.al.addManyAsSlice(
+        app.allocator,
+        // curved part, "top" cap, "bottom" cap
+        (2 * (faces + 1)) + 1,
     );
+    // Move from positive to negative
+    for (0..faces) |i| {
+        const ang = (@as(f32, @floatFromInt(i)) * 3.141593 * 2.0) / @as(f32, @floatFromInt(faces));
+        const v0 = &vertices[(i * 2) + 0];
+        const v1 = &vertices[(i * 2) + 1];
+        const base = vs.mul(@sin(ang)).add(vc.mul(@cos(ang)));
+        v0.* = .{ .v = base.add(he), .c = c1 };
+        v1.* = .{ .v = base.sub(he), .c = c1 };
+        indices[(i * 2) + 0] = vertex_offs + @as(i32, @intCast((i * 2) + 0));
+        indices[(i * 2) + 1] = vertex_offs + @as(i32, @intCast((i * 2) + 1));
+        log.debug("cyl {d} {d} {any} {any}", .{ i, ang, v0.v.a, v1.v.a });
+    }
+    indices[(faces * 2) + 0] = vertex_offs + 0;
+    indices[(faces * 2) + 1] = vertex_offs + 1;
+    indices[(faces * 2) + 2] = -1;
+    log.debug("*** cyl E {any}", .{he.a});
+    log.debug("*** cyl S {any}", .{vs.a});
+    log.debug("*** cyl C {any}", .{vc.a});
+    try app.va_meshes.al.append(app.allocator, .{
+        .mat_model = mat_model,
+        .offset = index_offs,
+        .len = @intCast(indices.len),
+    });
 }
 test add_cylinder {
     var app: app_t = .{
@@ -115,10 +162,10 @@ test add_cylinder {
     defer app.app_deinit();
     // Add a basic cylinder
     try std.testing.expectEqual(0, app.va_meshes.al.items.len);
-    try app.add_cylinder(vec3f32.y.mul(1.6), 0.5, .v3(0.3, 0.6, 0.4), mat4f32.identity.translate(.v3(6.5, 1.6 / 2.0, -12.0)));
+    try app.add_cylinder(vec3f32.y.mul(1.6), 0.5, 20, .v3(0.3, 0.6, 0.4), mat4f32.identity.translate(.v3(6.5, 1.6 / 2.0, -12.0)));
     try std.testing.expectEqual(1, app.va_meshes.al.items.len);
     // Check the faces
-    try test_faces_are_outwards(app);
+    try test_faces_are_outwards(&app);
 }
 
 fn test_faces_are_outwards(app: *app_t) !void {
