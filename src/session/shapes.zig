@@ -143,7 +143,6 @@ pub fn add_cylinder(app: *app_t, extent: vec3f32, radius: f32, faces: u32, color
         vbot.* = .{ .v = base.sub(he), .c = c2 };
         indices[(i * 2) + 0] = vertex_offs + @as(i32, @intCast((i * 2) + 0));
         indices[(i * 2) + 1] = vertex_offs + @as(i32, @intCast((i * 2) + 1));
-        log.debug("cyl {d} {d} {any} {any}", .{ i, ang, v0.v.a, v1.v.a });
     }
     indices[(faces * 2) + 0] = vertex_offs + 0;
     indices[(faces * 2) + 1] = vertex_offs + 1;
@@ -159,10 +158,6 @@ pub fn add_cylinder(app: *app_t, extent: vec3f32, radius: f32, faces: u32, color
         itop[i] = vertex_offs + ((id0 + @as(i32, @intCast(faces))) * 2) + 0;
         ibot[i] = vertex_offs + ((id1 + @as(i32, @intCast(faces))) * 2) + 1;
     }
-    log.debug("*** cyl E {any}", .{he.a});
-    log.debug("*** cyl S {any}", .{vs.a});
-    log.debug("*** cyl C {any}", .{vc.a});
-    log.debug("*** cyl I {any}", .{indices});
     try app.va_meshes.al.append(app.allocator, .{
         .mat_model = mat_model,
         .offset = index_offs,
