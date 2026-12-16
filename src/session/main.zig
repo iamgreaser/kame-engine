@@ -236,6 +236,31 @@ fn app_post_init(app: *app_t) !void {
             mat4f32.identity.translate(.v3(6.0 + (0.5 / 2.0) + radius, 1.6 / 2.0, -12.0)),
         );
     }
+
+    // Tree!
+    {
+        const height = 10.0;
+        const leaf_layers = 3;
+        const start_at = 2.0;
+        const base_mat = mat4f32.identity.translate(.v3(13.0, 0.0, -14.0));
+        // Trunk
+        try app.add_cone(
+            .{ .span = vec3f32.y.mul(height), .neg_radius = 0.5, .pos_radius = 0.0, .faces = 20 },
+            .{ .unlit = .{ .color = .v3(0.6, 0.4, 0.1) } },
+            base_mat.translate(vec3f32.y.mul(height / 2.0)),
+        );
+        // Leaves
+        const layer_gap = (height - start_at) / @as(f32, @floatFromInt(leaf_layers));
+        const layer_height = layer_gap * 1.5;
+        for (0..leaf_layers) |i| {
+            const y_offs = (@as(f32, @floatFromInt(i)) * layer_gap) + start_at + (layer_height / 2.0);
+            try app.add_cone(
+                .{ .span = vec3f32.y.mul(layer_height), .neg_radius = 2.0, .pos_radius = 0.0, .faces = 20 },
+                .{ .unlit = .{ .color = .v3(0.1, 0.4, 0.1) } },
+                base_mat.translate(vec3f32.y.mul(y_offs)),
+            );
+        }
+    }
 }
 
 pub fn app_deinit(app: *app_t) void {
