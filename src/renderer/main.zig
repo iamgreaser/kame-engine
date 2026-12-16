@@ -377,6 +377,7 @@ fn app_tick(app: *app_t) !?u8 {
                 GL.BindBuffer(.element_array, buffer_index.gl_obj);
                 defer GL.BindBuffer(.element_array, .none);
                 for (va_meshes) |*mesh| {
+                    if (mesh.len < 1) continue;
                     GL.UniformMatrix4fv(@intCast(GL.GetUniformLocation(app.sprog_test, "u_mat_model")), 1, .FALSE, @ptrCast(&mesh.mat_model.a));
                     GL.DrawElements(.triangle_strip, @intCast(mesh.len), .unsigned_int, @intCast(mesh.offset));
                 }

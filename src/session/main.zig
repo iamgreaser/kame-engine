@@ -16,18 +16,104 @@ const app_t = @This();
 //
 // Variables
 //
+allocator: std.mem.Allocator,
 io: Io,
 sa: *app_interface_t,
 
 renderer_api: ?renderer_api_t = null,
-va_meshes: @TypeOf(base_va_meshes) = base_va_meshes,
-
-ang_rot_z: f32 = 0.0,
+va_vertex: va_ref_t(va_main_t) = .init(1),
+va_index: va_ref_t(va_index_t) = .init(2),
+va_meshes: va_ref_t(va_meshes_t) = .init(3),
 
 //
-// Test buffer data
+// Vertex array (VA) reference type
 //
-// currently MUST be synced with the renderer!
+const dirty_range_t = struct {
+    pub const init: dirty_range_t = .{};
+    first: usize = 0,
+    len: usize = 0,
+
+    pub fn clear(dirty: *dirty_range_t) void {
+        dirty.* = .{};
+    }
+
+    pub fn add(dirty: *dirty_range_t, first: usize, len: usize) void {
+        // Empty spans should not affect us
+        if (len < 1) return;
+
+        if (dirty.len == 0) {
+            // If this is empty, adopt this span as the full range
+            dirty.first = first;
+            dirty.len = len;
+        } else {
+            // Otherwise, we need to merge
+            // Left-side merge
+            if (first < dirty.first) {
+                dirty.len += dirty.first - first;
+                dirty.first = first;
+            }
+            // Right-side merge
+            if (first + len > dirty.first + dirty.len) {
+                dirty.len = (first + len) - dirty.first;
+            }
+        }
+    }
+};
+
+fn va_ref_t(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        //
+        buffer_id: u16,
+        //
+        al: std.ArrayList(T) = .empty,
+        dirty_range: dirty_range_t = .init,
+        old_length: usize = 0,
+        //
+        pub fn init(buffer_id: u16) Self {
+            return .{
+                .buffer_id = buffer_id,
+            };
+        }
+
+        pub fn flush(va: *Self, app: *app_t) !void {
+            // Update length
+            if (va.old_length != va.al.items.len) {
+                if (va.al.items.len != 0) {
+                    // TODO: Allow for a buffer larger than our data
+                    if (!try app.allocate_my_buffer(va.buffer_id, @sizeOf(T) * va.al.items.len)) {
+                        return; // Try again once we can update this.
+                    }
+                    try app.upload_my_buffer(va.buffer_id, 0, std.mem.sliceAsBytes(va.al.items));
+                } else {
+                    try app.delete_my_buffer(va.buffer_id);
+                }
+                va.old_length = va.al.items.len;
+                va.dirty_range.clear();
+                return;
+            } else {
+                // Update data
+                if (va.dirty_range.len >= 1) {
+                    try app.upload_my_buffer(
+                        1,
+                        va.dirty_range.first,
+                        std.mem.sliceAsBytes(va.al.items[va.dirty_range.first..][0..va.dirty_range.len]),
+                    );
+                    va.dirty_range.clear();
+                }
+            }
+        }
+
+        pub fn mark_fully_dirty(va: *Self) void {
+            // Set length to 0
+            va.old_length = 0;
+        }
+    };
+}
+
+//
+// Vertex array (VA) types
+//
 // std140 layout required so it can be repurposed as a UBO
 const va_meshes_t = extern struct {
     mat_model: mat4f32,
@@ -36,6 +122,8 @@ const va_meshes_t = extern struct {
     len: u32,
     len_pad: [3]f32 = @splat(0.0),
 };
+// std140 layout required so it can be repurposed as a UBO (what I'm saying is, this needs to be a 32-bit integer)
+const va_index_t = i32;
 // std140 layout required so it can be repurposed as a UBO
 const va_main_t = extern struct {
     v: vec3f32,
@@ -43,104 +131,6 @@ const va_main_t = extern struct {
     c: vec3f32,
     cpad: [1]f32 = @splat(0.0),
 };
-const base_va_buffers = result: {
-    const src = [_](struct { main: []const va_main_t, index: []const i32, meshes: []const va_meshes_t }){
-        // [0] Cube, single strip
-        .{
-            .main = &.{
-                .{ .v = .v3(-1.0, -1.0, -1.0), .c = .v3(1.0, 0.0, 0.0) },
-                .{ .v = .v3(-1.0, 1.0, -1.0), .c = .v3(0.0, 0.0, 1.0) },
-                .{ .v = .v3(1.0, -1.0, -1.0), .c = .v3(0.0, 1.0, 0.0) },
-                .{ .v = .v3(1.0, 1.0, -1.0), .c = .v3(1.0, 0.0, 1.0) },
-                .{ .v = .v3(-1.0, -1.0, 1.0), .c = .v3(0.7, 0.3, 0.3) },
-                .{ .v = .v3(-1.0, 1.0, 1.0), .c = .v3(0.3, 0.3, 0.7) },
-                .{ .v = .v3(1.0, -1.0, 1.0), .c = .v3(0.3, 0.7, 0.3) },
-                .{ .v = .v3(1.0, 1.0, 1.0), .c = .v3(0.7, 0.3, 0.7) },
-            },
-            .index = &.{
-                //0, 2, 4, 6, 7, 2, 3, 0, 1, 4, 5, 7, 1, 3, -1, // first attempt, kinda ugly
-                4, 6, 7, 2, 3, 1, 7, 5, 4, 1, 0, 2, 4, 6, -1, // this one's cyclic! and looks somewhat pretty?
-            },
-            .meshes = &.{
-                // [0] Spinning cube
-                .{
-                    .mat_model = mat4f32.identity.translate(0.0, 0.0, 0.0),
-                    .offset = 0 * @sizeOf(i32),
-                    .len = (15) - 1,
-                },
-            },
-        },
-        // [15] Downward triangle
-        .{
-            .main = &.{
-                .{ .v = .v3(1.0, 3.0, 0.0), .c = .v3(0.7, 0.7, 0.7) },
-                .{ .v = .v3(-1.0, 3.0, 0.0), .c = .v3(0.7, 0.7, 0.7) },
-                .{ .v = .v3(0.0, 1.3, 0.0), .c = .v3(0.7, 0.7, 0.7) },
-                .{ .v = .v3(0.0, 3.0, -1.0), .c = .v3(0.6, 0.6, 0.6) },
-                .{ .v = .v3(0.0, 3.0, 1.0), .c = .v3(0.6, 0.6, 0.6) },
-                .{ .v = .v3(0.0, 1.3, 0.0), .c = .v3(0.6, 0.6, 0.6) },
-            },
-            .index = &.{
-                0, 1, 2, 0, -1, //
-                3, 4, 5, 3, -1, //
-            },
-            .meshes = &.{
-                // [1] Pointing arrow
-                .{
-                    .mat_model = mat4f32.identity.translate(0.0, 0.0, 0.0),
-                    .offset = 0 * @sizeOf(i32),
-                    .len = (2 * 5) - 1,
-                },
-            },
-        },
-        // [25]
-    };
-
-    // Compute buffer lengths
-    var len_main: usize = 0;
-    var len_index: usize = 0;
-    var len_meshes: usize = 0;
-    for (&src) |*s| {
-        len_main += s.main.len;
-        len_index += s.index.len;
-        len_meshes += s.meshes.len;
-    }
-    // Build
-    var out_main: [len_main]va_main_t = undefined;
-    var out_index: [len_index]i32 = undefined;
-    var out_meshes: [len_meshes]va_meshes_t = undefined;
-    var out_mesh_group_ends: [src.len]u32 = undefined;
-    var i_main: usize = 0;
-    var i_index: usize = 0;
-    var i_meshes: usize = 0;
-    for (&out_mesh_group_ends, &src) |*end, *s| {
-        // Vertex data is copied as-is
-        @memcpy(out_main[i_main..][0..s.main.len], s.main);
-        // Index data needs to be offset
-        for (out_index[i_index..][0..s.index.len], s.index) |*vd, *vs| {
-            vd.* = if (vs.* == -1) vs.* else (i_main + vs.*);
-        }
-        // Mesh data needs to be offset
-        for (out_meshes[i_meshes..][0..s.meshes.len], s.meshes) |*vd, *vs| {
-            vd.* = .{
-                .mat_model = vs.mat_model,
-                .offset = vs.offset + (i_index * @sizeOf(i32)),
-                .len = vs.len,
-            };
-        }
-        // Advance!
-        i_main += s.main.len;
-        i_index += s.index.len;
-        i_meshes += s.meshes.len;
-        // Store the end here
-        end.* = i_meshes;
-    }
-    break :result .{ out_main, out_index, out_meshes, out_mesh_group_ends };
-};
-const va_main = base_va_buffers[0];
-const va_index = base_va_buffers[1];
-const base_va_meshes = base_va_buffers[2];
-const mesh_group_ends = base_va_buffers[3];
 
 //
 // Interface
@@ -183,13 +173,77 @@ pub fn main(init: std.process.Init) !u8 {
 
 fn app_init(app: *app_t, sa: *app_interface_t, init: std.process.Init) !void {
     app.* = .{
+        .allocator = init.gpa,
         .io = init.io,
         .sa = sa,
     };
 }
 
 fn app_post_init(app: *app_t) !void {
-    _ = app; // Announce ready once we connect
+    // Set up our vertex arrays
+    {
+        const b: i32 = @intCast(app.va_vertex.al.items.len);
+        const index_offs: u32 = @intCast(app.va_index.al.items.len);
+        const c0 = vec3f32.v3(0.9, 0.9, 0.9);
+        const c1 = vec3f32.v3(0.7, 0.7, 0.7);
+        const c2 = vec3f32.v3(0.6, 0.6, 0.6);
+        const c3 = vec3f32.v3(0.5, 0.5, 0.5);
+        const c4 = vec3f32.v3(0.4, 0.4, 0.4);
+        const xa: f32 = -1.0;
+        const xb: f32 = 1.0;
+        const ya: f32 = -1.0;
+        const yb: f32 = 1.0;
+        const za: f32 = -1.0;
+        const zb: f32 = 1.0;
+        // Arrange these based on texcoords: BL, BR, TL, TR
+        // +Y,-Y are tilted 90 degrees from +Z (frontmost face)
+        // +Z,-X,-Z,+X rotates around Y axis
+        const vertices = [_]va_main_t{
+            // +Y
+            .{ .v = .v3(xa, yb, zb), .c = c0 },
+            .{ .v = .v3(xb, yb, zb), .c = c0 },
+            .{ .v = .v3(xa, yb, za), .c = c0 },
+            .{ .v = .v3(xb, yb, za), .c = c0 },
+            // -Y
+            .{ .v = .v3(xa, ya, za), .c = c4 },
+            .{ .v = .v3(xb, ya, za), .c = c4 },
+            .{ .v = .v3(xa, ya, zb), .c = c4 },
+            .{ .v = .v3(xb, ya, zb), .c = c4 },
+            // +Z
+            .{ .v = .v3(xa, ya, zb), .c = c1 },
+            .{ .v = .v3(xb, ya, zb), .c = c1 },
+            .{ .v = .v3(xa, yb, zb), .c = c1 },
+            .{ .v = .v3(xb, yb, zb), .c = c1 },
+            // -X
+            .{ .v = .v3(xa, ya, za), .c = c2 },
+            .{ .v = .v3(xa, ya, zb), .c = c2 },
+            .{ .v = .v3(xa, yb, za), .c = c2 },
+            .{ .v = .v3(xa, yb, zb), .c = c2 },
+            // -Z
+            .{ .v = .v3(xb, ya, za), .c = c3 },
+            .{ .v = .v3(xa, ya, za), .c = c3 },
+            .{ .v = .v3(xb, yb, za), .c = c3 },
+            .{ .v = .v3(xa, yb, za), .c = c3 },
+            // +X
+            .{ .v = .v3(xb, ya, zb), .c = c2 },
+            .{ .v = .v3(xb, ya, za), .c = c2 },
+            .{ .v = .v3(xb, yb, zb), .c = c2 },
+            .{ .v = .v3(xb, yb, za), .c = c2 },
+        };
+        try app.va_vertex.al.appendSlice(app.allocator, &vertices);
+        var indices: [((4 + 1) * @divExact(vertices.len, 4)) - 1]i32 = undefined;
+        for (&indices, 0..) |*d, i| {
+            const quad_idx: i32 = @intCast(@divFloor(i, 5));
+            const vi: i32 = @intCast(@mod(i, 5));
+            d.* = if (vi < 4) b + (quad_idx * 4) + vi else -1;
+        }
+        try app.va_index.al.appendSlice(app.allocator, &indices);
+        try app.va_meshes.al.append(app.allocator, .{
+            .mat_model = mat4f32.identity.translate(0.0, 0.0, 0.0),
+            .offset = index_offs,
+            .len = indices.len,
+        });
+    }
 }
 
 fn app_deinit(app: *app_t) void {
@@ -275,7 +329,7 @@ fn renderer_client_on_recv_msg(app: *app_t, cl: *renderer_api_t, msg: *const kam
                 } else {
                     // Initialise everything!
                     cl.d.namespace_id = nres.namespace_id;
-                    try app.init_renderer_data();
+                    try app.send_all_renderer_data();
                     // Announce ready!
                     try app.sa.announce_ready();
                 }
@@ -287,10 +341,12 @@ fn renderer_client_on_recv_msg(app: *app_t, cl: *renderer_api_t, msg: *const kam
     }
 }
 
-fn allocate_my_buffer(app: *app_t, buffer_id: u16, size: usize) !void {
+fn allocate_my_buffer(app: *app_t, buffer_id: u16, size: usize) !bool {
     // Don't attempt to upload until we've initialised properly.
-    const cl = &(app.renderer_api orelse return);
-    const namespace_id = cl.d.namespace_id orelse return;
+    const cl = &(app.renderer_api orelse return false);
+    const namespace_id = cl.d.namespace_id orelse return false;
+
+    log.debug("allocate {d} = {d}", .{ buffer_id, size });
 
     // If this fails, just return and we'll handle the complaint later.
     // Otherwise we end up reporting an outright crash.
@@ -299,6 +355,21 @@ fn allocate_my_buffer(app: *app_t, buffer_id: u16, size: usize) !void {
             .buffer_id = buffer_id,
             .namespace_id = namespace_id,
             .size_bytes = @intCast(size),
+        },
+    }) catch return false;
+    return true;
+}
+
+fn delete_my_buffer(app: *app_t, buffer_id: u16) !void {
+    // Don't attempt to upload until we've initialised properly.
+    const cl = &(app.renderer_api orelse return);
+    const namespace_id = cl.d.namespace_id orelse return;
+
+    // If this fails, just return and we'll handle the complaint later.
+    cl.write_msg_and_flush(app.io, &.{
+        .buffer_delete = .{
+            .buffer_id = buffer_id,
+            .namespace_id = namespace_id,
         },
     }) catch return;
 }
@@ -325,35 +396,22 @@ fn upload_my_buffer(app: *app_t, buffer_id: u16, offset: usize, src: []const u8)
     }
 }
 
-fn init_renderer_data(app: *app_t) !void {
-    try app.allocate_my_buffer(1, @sizeOf(@TypeOf(va_main[0])) * va_main.len);
-    try app.allocate_my_buffer(2, @sizeOf(@TypeOf(va_index[0])) * va_index.len);
-    try app.allocate_my_buffer(3, @sizeOf(@TypeOf(app.va_meshes[0])) * app.va_meshes.len);
-    try app.upload_my_buffer(1, 0, std.mem.sliceAsBytes(&va_main));
-    try app.upload_my_buffer(2, 0, std.mem.sliceAsBytes(&va_index));
-    try app.upload_my_buffer(3, 0, std.mem.sliceAsBytes(&app.va_meshes));
+fn send_all_renderer_data(app: *app_t) !void {
+    app.va_vertex.mark_fully_dirty();
+    app.va_index.mark_fully_dirty();
+    app.va_meshes.mark_fully_dirty();
+    try app.flush_renderer_data();
+}
+
+fn flush_renderer_data(app: *app_t) !void {
+    try app.va_vertex.flush(app);
+    try app.va_index.flush(app);
+    try app.va_meshes.flush(app);
 }
 
 fn app_tick(app: *app_t) !?u8 {
-    // Update
-    app.ang_rot_z = @mod(app.ang_rot_z + (3.141593 * 2.0 / 60.0 / 3.0), 3.141593 * 2.0);
-    {
-        // Reset all model positions to the identity for now
-        for (&app.va_meshes) |*mesh| {
-            mesh.mat_model = mat4f32.identity;
-        }
-        app.va_meshes[1].mat_model = app.va_meshes[1].mat_model.translate(
-            0.0,
-            (0.5 + 0.5 * @sin(app.ang_rot_z * 2.0)) * 0.5,
-            0.0,
-        );
-        // currently doing a Y axis rotation for testing
-        for (&app.va_meshes, 0..) |*mesh, idx| {
-            const ang = if (idx % 2 == 0) app.ang_rot_z else -app.ang_rot_z;
-            mesh.mat_model = mesh.mat_model.rotate(ang, 0.0, 1.0, 0.0);
-        }
-    }
-    try app.upload_my_buffer(3, 0, std.mem.sliceAsBytes(&app.va_meshes));
+    // Flush everything
+    try app.flush_renderer_data();
 
     // Keep going!
     try app.io.sleep(.fromMicroseconds(1_000_000 / 60), .awake);
