@@ -15,6 +15,7 @@ const app_t = @This();
 
 const shapes = @import("shapes.zig");
 pub const add_box = shapes.add_box;
+pub const add_cone = shapes.add_cone;
 pub const add_cylinder = shapes.add_cylinder;
 
 test {
@@ -205,6 +206,13 @@ fn app_post_init(app: *app_t) !void {
         .{ .size = .v3(2.0, 2.0, 2.0) },
         .{ .unlit = .{ .color = .v3(0.6, 0.3, 0.9) } },
         mat4f32.identity.translate(.v3(3.0, 4.0, -8.0)).rotate(3.141593 / 4.0, .y),
+    );
+
+    // Point to this first cube with a cone
+    try app.add_cone(
+        .{ .span = vec3f32.y.mul(1.0), .pos_radius = 1.0 / 2.0, .neg_radius = 0.0, .faces = 20 },
+        .{ .unlit = .{ .color = .v3(1.0, 0.3, 0.3) } },
+        mat4f32.identity.translate(.v3(1.0, 1.0, -5.0)).translate(.v3(0.0, 2.0, 0.0)),
     );
 
     // Hey look, stairs!

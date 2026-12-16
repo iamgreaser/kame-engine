@@ -4,7 +4,7 @@ Shapes supported by three.js that I want to support:
 - [x] Box
 - [ ] Capsule
 - [ ] Circle
-- [ ] Cone
+- [x] Cone
 - [x] Cylinder
 - [ ] Dodecahedron
 - [ ] Icosahedron
