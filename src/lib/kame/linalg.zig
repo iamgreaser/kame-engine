@@ -74,22 +74,54 @@ fn find_mat_type(comptime T: type, comptime C: u8, comptime R: u8) type {
     };
 }
 
-/// Given two matrices or vectors (TODO!), either return the type that happens when the two are multiplied together, or throw a compile-time error if it doesn't make sense.
-fn mul_type(comptime MA: type, comptime MB: type) type {
-    if (MA.T != MB.T) @compileError("mismatched types in multiplication between " ++ @typeName(MA) ++ " and " ++ @typeName(MB));
-
-    if (@hasDecl(MA, "N")) {
-        if (@hasDecl(MB, "N")) {
-            @compileError("TODO: vector on both sides");
+/// Given two matrices, vectors, or scalars (many are a TODO!), either return the type that happens when the two are multiplied together, or throw a compile-time error if it doesn't make sense.
+fn mul_type(comptime given_MA: type, comptime given_MB: type) type {
+    var MA = given_MA;
+    var MB = given_MB;
+    var MA_elem = if (@typeInfo(MA) == .@"struct") MA.T else MA;
+    var MB_elem = if (@typeInfo(MB) == .@"struct") MB.T else MB;
+    if (MA == comptime_float and @typeInfo(MB_elem) == .float) {
+        MA_elem = MB_elem;
+        MA = MB_elem;
+    } else if (MA == comptime_int and @typeInfo(MB_elem) == .int) {
+        MA_elem = MB_elem;
+        MA = MB_elem;
+    }
+    if (MB == comptime_float and @typeInfo(MA_elem) == .float) {
+        MB_elem = MA_elem;
+        MB = MA_elem;
+    } else if (MB == comptime_int and @typeInfo(MA_elem) == .int) {
+        MB_elem = MA_elem;
+        MB = MA_elem;
+    }
+    if (MA_elem != MB_elem) @compileError("mismatched types in multiplication between " ++ @typeName(MA) ++ " and " ++ @typeName(MB) ++ " (elems " ++ @typeName(MA_elem) ++ " and " ++ @typeName(MB_elem) ++ ")");
+    if (@typeInfo(MA) == .@"struct") {
+        if (@typeInfo(MB) == .@"struct") {
+            if (@hasDecl(MA, "N")) {
+                if (@hasDecl(MB, "N")) {
+                    @compileError("TODO: vector on both sides");
+                } else {
+                    @compileError("TODO: vector on left");
+                }
+            } else if (@hasDecl(MB, "N")) {
+                @compileError("TODO: vector on right");
+            } else {
+                // ACxAR * BCxBR = ACxBR, AR must be BC
+                if (MA.R != MB.C) @compileError("mismatched dimensions in multiplication between " ++ @typeName(MA) ++ " and " ++ @typeName(MB));
+                return find_mat_type(MA.T, MA.C, MB.R);
+            }
         } else {
-            @compileError("TODO: vector on left");
+            // scalar on right
+            if (@hasDecl(MA, "N")) {
+                // vector x scalar
+                return MA;
+            } else {
+                // matrix x scalar
+                @compileError("TODO: matrix x scalar");
+            }
         }
-    } else if (@hasDecl(MB, "N")) {
-        @compileError("TODO: vector on right");
     } else {
-        // ACxAR * BCxBR = ACxBR, AR must be BC
-        if (MA.R != MB.C) @compileError("mismatched dimensions in multiplication between " ++ @typeName(MA) ++ " and " ++ @typeName(MB));
-        return find_mat_type(MA.T, MA.C, MB.R);
+        @compileError("TODO: scalar on left");
     }
 }
 
@@ -125,6 +157,25 @@ pub fn vec_t(comptime Tin: type, comptime Nin: u8) type {
                 4 => .{ n0, n1, n2, n3 },
                 else => @compileError("cannot store 2 elements in vector type " ++ @typeName(Self)),
             } };
+        }
+
+        pub fn mul(l: Self, r: anytype) mul_type(@TypeOf(l), @TypeOf(r)) {
+            if (@typeInfo(@TypeOf(r)) == .@"struct") {
+                if (@hasDecl(@TypeOf(r), "N")) {
+                    // vector x vector
+                    @compileError("vector x vector ambiguous; use (TODO!): mul_each, dot, or... how would I do the v.vT and vT.v constructions?");
+                } else {
+                    // vector x matrix
+                    @compileError("TODO vector x matrix");
+                }
+            } else {
+                // vector x scalar
+                var result: Self = .{ .a = @splat(0) };
+                for (&result.a, &l.a) |*d, s| {
+                    d.* = s * r;
+                }
+                return result;
+            }
         }
     };
 }

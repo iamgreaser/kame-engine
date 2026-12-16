@@ -179,71 +179,78 @@ fn app_init(app: *app_t, sa: *app_interface_t, init: std.process.Init) !void {
     };
 }
 
+pub fn add_cube(app: *app_t, a: vec3f32, b: vec3f32, color: vec3f32) !void {
+    const c0 = color.mul(1.0);
+    const c1 = color.mul(0.8);
+    const c2 = color.mul(0.6);
+    const c3 = color.mul(0.5);
+    const c4 = color.mul(0.4);
+    const xa: f32 = a.a[0];
+    const ya: f32 = a.a[1];
+    const za: f32 = a.a[2];
+    const xb: f32 = b.a[0];
+    const yb: f32 = b.a[1];
+    const zb: f32 = b.a[2];
+    // Arrange these based on texcoords: BL, BR, TL, TR
+    // +Y,-Y are tilted 90 degrees from +Z (frontmost face)
+    // +Z,-X,-Z,+X rotates around Y axis
+    const vertices = [_]va_main_t{
+        // +Y
+        .{ .v = .v3(xa, yb, zb), .c = c0 },
+        .{ .v = .v3(xb, yb, zb), .c = c0 },
+        .{ .v = .v3(xa, yb, za), .c = c0 },
+        .{ .v = .v3(xb, yb, za), .c = c0 },
+        // -Y
+        .{ .v = .v3(xa, ya, za), .c = c4 },
+        .{ .v = .v3(xb, ya, za), .c = c4 },
+        .{ .v = .v3(xa, ya, zb), .c = c4 },
+        .{ .v = .v3(xb, ya, zb), .c = c4 },
+        // +Z
+        .{ .v = .v3(xa, ya, zb), .c = c1 },
+        .{ .v = .v3(xb, ya, zb), .c = c1 },
+        .{ .v = .v3(xa, yb, zb), .c = c1 },
+        .{ .v = .v3(xb, yb, zb), .c = c1 },
+        // -X
+        .{ .v = .v3(xa, ya, za), .c = c2 },
+        .{ .v = .v3(xa, ya, zb), .c = c2 },
+        .{ .v = .v3(xa, yb, za), .c = c2 },
+        .{ .v = .v3(xa, yb, zb), .c = c2 },
+        // -Z
+        .{ .v = .v3(xb, ya, za), .c = c3 },
+        .{ .v = .v3(xa, ya, za), .c = c3 },
+        .{ .v = .v3(xb, yb, za), .c = c3 },
+        .{ .v = .v3(xa, yb, za), .c = c3 },
+        // +X
+        .{ .v = .v3(xb, ya, zb), .c = c2 },
+        .{ .v = .v3(xb, ya, za), .c = c2 },
+        .{ .v = .v3(xb, yb, zb), .c = c2 },
+        .{ .v = .v3(xb, yb, za), .c = c2 },
+    };
+    // Allocate stuff
+    const vertex_offs: i32 = @intCast(app.va_vertex.al.items.len);
+    const index_offs: u32 = @intCast(app.va_index.al.items.len);
+    try app.va_vertex.al.appendSlice(app.allocator, &vertices);
+    var indices: [((4 + 1) * @divExact(vertices.len, 4)) - 1]i32 = undefined;
+    for (&indices, 0..) |*d, i| {
+        const quad_idx: i32 = @intCast(@divFloor(i, 5));
+        const vi: i32 = @intCast(@mod(i, 5));
+        d.* = if (vi < 4) vertex_offs + (quad_idx * 4) + vi else -1;
+    }
+    try app.va_index.al.appendSlice(app.allocator, &indices);
+    try app.va_meshes.al.append(app.allocator, .{
+        .mat_model = mat4f32.identity.translate(0.0, 0.0, 0.0),
+        .offset = index_offs,
+        .len = indices.len,
+    });
+}
+
 fn app_post_init(app: *app_t) !void {
     // Set up our vertex arrays
-    {
-        const b: i32 = @intCast(app.va_vertex.al.items.len);
-        const index_offs: u32 = @intCast(app.va_index.al.items.len);
-        const c0 = vec3f32.v3(0.9, 0.9, 0.9);
-        const c1 = vec3f32.v3(0.7, 0.7, 0.7);
-        const c2 = vec3f32.v3(0.6, 0.6, 0.6);
-        const c3 = vec3f32.v3(0.5, 0.5, 0.5);
-        const c4 = vec3f32.v3(0.4, 0.4, 0.4);
-        const xa: f32 = -1.0;
-        const xb: f32 = 1.0;
-        const ya: f32 = -1.0;
-        const yb: f32 = 1.0;
-        const za: f32 = -1.0;
-        const zb: f32 = 1.0;
-        // Arrange these based on texcoords: BL, BR, TL, TR
-        // +Y,-Y are tilted 90 degrees from +Z (frontmost face)
-        // +Z,-X,-Z,+X rotates around Y axis
-        const vertices = [_]va_main_t{
-            // +Y
-            .{ .v = .v3(xa, yb, zb), .c = c0 },
-            .{ .v = .v3(xb, yb, zb), .c = c0 },
-            .{ .v = .v3(xa, yb, za), .c = c0 },
-            .{ .v = .v3(xb, yb, za), .c = c0 },
-            // -Y
-            .{ .v = .v3(xa, ya, za), .c = c4 },
-            .{ .v = .v3(xb, ya, za), .c = c4 },
-            .{ .v = .v3(xa, ya, zb), .c = c4 },
-            .{ .v = .v3(xb, ya, zb), .c = c4 },
-            // +Z
-            .{ .v = .v3(xa, ya, zb), .c = c1 },
-            .{ .v = .v3(xb, ya, zb), .c = c1 },
-            .{ .v = .v3(xa, yb, zb), .c = c1 },
-            .{ .v = .v3(xb, yb, zb), .c = c1 },
-            // -X
-            .{ .v = .v3(xa, ya, za), .c = c2 },
-            .{ .v = .v3(xa, ya, zb), .c = c2 },
-            .{ .v = .v3(xa, yb, za), .c = c2 },
-            .{ .v = .v3(xa, yb, zb), .c = c2 },
-            // -Z
-            .{ .v = .v3(xb, ya, za), .c = c3 },
-            .{ .v = .v3(xa, ya, za), .c = c3 },
-            .{ .v = .v3(xb, yb, za), .c = c3 },
-            .{ .v = .v3(xa, yb, za), .c = c3 },
-            // +X
-            .{ .v = .v3(xb, ya, zb), .c = c2 },
-            .{ .v = .v3(xb, ya, za), .c = c2 },
-            .{ .v = .v3(xb, yb, zb), .c = c2 },
-            .{ .v = .v3(xb, yb, za), .c = c2 },
-        };
-        try app.va_vertex.al.appendSlice(app.allocator, &vertices);
-        var indices: [((4 + 1) * @divExact(vertices.len, 4)) - 1]i32 = undefined;
-        for (&indices, 0..) |*d, i| {
-            const quad_idx: i32 = @intCast(@divFloor(i, 5));
-            const vi: i32 = @intCast(@mod(i, 5));
-            d.* = if (vi < 4) b + (quad_idx * 4) + vi else -1;
-        }
-        try app.va_index.al.appendSlice(app.allocator, &indices);
-        try app.va_meshes.al.append(app.allocator, .{
-            .mat_model = mat4f32.identity.translate(0.0, 0.0, 0.0),
-            .offset = index_offs,
-            .len = indices.len,
-        });
-    }
+    try app.add_cube(
+        .v3(-1.0, -1.0, -1.0),
+        .v3(1.0, 1.0, 1.0),
+        .v3(0.9, 0.9, 0.9),
+    );
 }
 
 fn app_deinit(app: *app_t) void {
