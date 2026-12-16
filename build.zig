@@ -10,10 +10,27 @@ pub fn build(b: *std.Build) void {
         .c_source_file = b.path("src/renderer/c_includes.h"),
         .target = target,
         .optimize = optimize,
-        .link_system_libs = &.{
-            .{ .name = "SDL3" },
+        .link_system_libs = switch (target.result.os.tag) {
+            .windows => &.{
+                // The SDL3 official packages give you "libSDL3.dll.a".
+                .{ .name = "SDL3.dll", .options = .{} },
+            },
+            else => &.{
+                .{ .name = "SDL3", .options = .{} },
+            },
         },
     });
+    switch (target.result.os.tag) {
+        .windows => {
+            // Cross-compiling from Linux to Windows:
+            // WINEDEBUG=-all zig build -Dtarget=x86-windows-gnu --search-prefix local/SDL3-3.4.22/i686-w64-mingw32/
+            // Why yes, that is a 32-bit build.
+            // TODO: Make this easy to provide!
+            // TODO: Copy SDL3.dll to the target!
+            c_libs.addIncludePath(b.path("local/SDL3-3.4.22/i686-w64-mingw32/include"));
+        },
+        else => {},
+    }
 
     const mod = b.addModule("kame", .{
         .root_source_file = b.path("src/lib/kame/root.zig"),

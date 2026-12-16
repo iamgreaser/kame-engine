@@ -38,7 +38,7 @@ pub fn init() !sdl_state_t {
 
     // Create our OpenGL context
     // TODO: Find out what we can get away with!
-    inline for (&.{
+    inline for (&(.{
         .{ "RED_SIZE", 8 },
         .{ "GREEN_SIZE", 8 },
         .{ "BLUE_SIZE", 8 },
@@ -46,11 +46,22 @@ pub fn init() !sdl_state_t {
         .{ "DEPTH_SIZE", 24 },
         .{ "STENCIL_SIZE", 8 },
         .{ "DOUBLEBUFFER", 1 },
-        .{ "CONTEXT_PROFILE_MASK", C.SDL_GL_CONTEXT_PROFILE_ES },
-        .{ "CONTEXT_MAJOR_VERSION", 3 },
-        .{ "CONTEXT_MINOR_VERSION", 0 },
-        .{ "CONTEXT_FLAGS", C.SDL_GL_CONTEXT_DEBUG_FLAG },
-    }) |t| {
+    } ++ switch (@import("builtin").target.os.tag) {
+        // It's hard to get a working GLES context on Windows, so we need to emulate from a core context instead.
+        .windows => .{
+            .{ "CONTEXT_PROFILE_MASK", C.SDL_GL_CONTEXT_PROFILE_CORE },
+            .{ "CONTEXT_MAJOR_VERSION", 3 },
+            .{ "CONTEXT_MINOR_VERSION", 3 },
+            .{ "CONTEXT_FLAGS", 0 },
+        },
+        // It's hard to get a working GLES context on Windows.
+        else => .{
+            .{ "CONTEXT_PROFILE_MASK", C.SDL_GL_CONTEXT_PROFILE_ES },
+            .{ "CONTEXT_MAJOR_VERSION", 3 },
+            .{ "CONTEXT_MINOR_VERSION", 0 },
+            .{ "CONTEXT_FLAGS", C.SDL_GL_CONTEXT_DEBUG_FLAG },
+        },
+    })) |t| {
         const k, const v = t;
         if (!C.SDL_GL_SetAttribute(@field(C, "SDL_GL_" ++ k), v)) {
             log.err("Failed to set OpenGL attribute {s}: {s}", .{ k, C.SDL_GetError() });
