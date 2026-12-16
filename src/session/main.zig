@@ -252,8 +252,8 @@ test add_cube {
     defer app.app_deinit();
     // Add 2 basic cubes
     try std.testing.expectEqual(0, app.va_meshes.al.items.len);
-    try app.add_cube(.v3(-1.0, -1.0, -1.0), .v3(1.0, 1.0, 1.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(0.0, 0.0, 0.0).rotate(3.141593 / 4.0, 0, 1, 0));
-    try app.add_cube(.v3(-1.0, -1.0, -1.0), .v3(1.0, 1.0, 1.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(0.0, 3.0, -3.0).rotate(3.141593 / 4.0, 0, 1, 0));
+    try app.add_cube(.v3(-1.0, -1.0, -1.0), .v3(1.0, 1.0, 1.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(.v3(0.0, 0.0, 0.0)).rotate(3.141593 / 4.0, .x));
+    try app.add_cube(.v3(-1.0, -1.0, -1.0), .v3(1.0, 1.0, 1.0), .v3(0.9, 0.9, 0.9), mat4f32.identity.translate(.v3(0.0, 3.0, -3.0)).rotate(3.141593 / 4.0, .y));
     try std.testing.expectEqual(2, app.va_meshes.al.items.len);
     // Check the faces
     for (app.va_meshes.al.items) |*mesh| {
@@ -292,13 +292,13 @@ fn app_post_init(app: *app_t) !void {
         .v3(-1.0, -1.0, -1.0),
         .v3(1.0, 1.0, 1.0),
         .v3(0.9, 0.9, 0.9),
-        mat4f32.identity.translate(1.0, 0.0, -5.0).rotate(3.141593 / 4.0, 0, 1, 0),
+        mat4f32.identity.translate(.v3(1.0, 0.0, -5.0)).rotate(3.141593 / 4.0, .y),
     );
     try app.add_cube(
         .v3(-1.0, -1.0, -1.0),
         .v3(1.0, 1.0, 1.0),
         .v3(0.6, 0.3, 0.9),
-        mat4f32.identity.translate(3.0, 3.0, -8.0).rotate(3.141593 / 4.0, 0, 1, 0),
+        mat4f32.identity.translate(.v3(3.0, 3.0, -8.0)).rotate(3.141593 / 4.0, .y),
     );
 }
 

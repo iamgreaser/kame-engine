@@ -74,6 +74,19 @@ fn find_mat_type(comptime T: type, comptime C: u8, comptime R: u8) type {
     };
 }
 
+/// Looks up a suitable vector type, or throws a compile-time error if we can't do that.
+fn find_vec_type(comptime T: type, comptime N: u8) type {
+    return switch (T) {
+        f32 => switch (N) {
+            2 => vec2f32,
+            3 => vec3f32,
+            4 => vec4f32,
+            else => @compileError("no vector type for this number of elements"),
+        },
+        else => @compileError("no vector type for element type " ++ @typeName(T)),
+    };
+}
+
 /// Given two matrices, vectors, or scalars (many are a TODO!), either return the type that happens when the two are multiplied together, or throw a compile-time error if it doesn't make sense.
 fn mul_type(comptime given_MA: type, comptime given_MB: type) type {
     var MA = given_MA;
@@ -133,6 +146,10 @@ pub fn vec_t(comptime Tin: type, comptime Nin: u8) type {
         const Self = @This();
         pub const T = Tin;
         pub const N = Nin;
+        pub const zero: Self = .{ .a = @splat(0) };
+        pub const x: Self = .v2(1.0, 0.0);
+        pub const y: Self = .v2(0.0, 1.0);
+        pub const z: Self = .v3(0.0, 0.0, 1.0);
         a: [N]T,
 
         pub fn v2(n0: T, n1: T) Self {
@@ -212,6 +229,15 @@ pub fn vec_t(comptime Tin: type, comptime Nin: u8) type {
             }
             return v;
         }
+
+        pub fn length(v: Self) T {
+            if (@typeInfo(Tin) != .float) @compileError("length needs a real vector (that is, the type must be a float)");
+            return @sqrt(v.dot(v));
+        }
+
+        pub fn neg(v: Self) Self {
+            return Self.zero.sub(v);
+        }
     };
 }
 
@@ -269,30 +295,30 @@ pub fn mat_t(comptime Tin: type, comptime Cin: u8, comptime Rin: u8) type {
             return result;
         }
 
-        pub fn translate(m: Self, dx: T, dy: T, dz: T) Self {
+        pub fn translate(m: Self, d: find_vec_type(T, 3)) Self {
             if (!(C == 4 and R == 4)) @compileError("3D affine function needs a 4x4 matrix");
             return m.mul(Self{
                 .a = .{
                     .{ 1, 0, 0, 0 },
                     .{ 0, 1, 0, 0 },
                     .{ 0, 0, 1, 0 },
-                    .{ dx, dy, dz, 1 },
+                    .{ d.a[0], d.a[1], d.a[2], 1 },
                 },
             });
         }
 
         /// Rotates the matrix a number of radians around the given axis.
-        pub fn rotate(m: Self, ang: T, ax: T, ay: T, az: T) Self {
+        pub fn rotate(m: Self, ang: T, around: find_vec_type(T, 3)) Self {
             if (!(C == 4 and R == 4)) @compileError("3D affine function needs a 4x4 matrix");
             const c = @cos(ang);
             const s = @sin(ang);
             // As per the OpenGL 1.0 specification of glRotate().
             // Firstly, we normalise the axis vector.
             // If the length is too close to 0, then the results are undefined.
-            const ndiv = @max(0.00000001, @sqrt((ax * ax) + (ay * ay) + (az * az)));
-            const x = ax / ndiv;
-            const y = ay / ndiv;
-            const z = az / ndiv;
+            const ndiv = @max(0.00000001, around.length());
+            const x = around.a[0] / ndiv;
+            const y = around.a[1] / ndiv;
+            const z = around.a[2] / ndiv;
             // We'll call that `u`.
             // Then we have the upper-left 3x3 to deal with, which we will call `R`.
             // We have another 3x3 matrix `S`:

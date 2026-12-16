@@ -52,7 +52,7 @@ mat_proj: mat4f32 = .{ .a = .{
     .{ 0.0, 0.0, zfar / (znear - zfar), -1.0 },
     .{ 0.0, 0.0, (znear * zfar) / (znear - zfar), 0.0 },
 } },
-mat_view: mat4f32 = mat4f32.identity.translate(0.0, -1.55, 0.0),
+mat_view: mat4f32 = mat4f32.identity.translate(vec3f32.v3(0.0, 1.55, 0.0).neg()),
 mat_model: mat4f32 = .identity,
 
 cam_pressed_xn: bool = false,
@@ -435,8 +435,8 @@ fn app_tick(app: *app_t) !?u8 {
                         const dx: f32 = ev.motion.xrel / dots_per_360_deg * (2.0 * 3.141593);
                         const dy: f32 = ev.motion.yrel / dots_per_360_deg * (2.0 * 3.141593);
                         app.mat_view = mat4f32.identity
-                            .rotate(dx, 0.0, 1.0, 0.0)
-                            .rotate(dy, 1.0, 0.0, 0.0)
+                            .rotate(dx, .y)
+                            .rotate(dy, .x)
                             .mul(app.mat_view);
                     }
                 },
@@ -449,11 +449,12 @@ fn app_tick(app: *app_t) !?u8 {
     const metres_per_second: f32 = 20.0;
     const dt: f32 = 1.0 / @as(f32, 60);
     const pspeed: f32 = metres_per_second * dt;
-    app.mat_view = mat4f32.identity.translate(
-        -(@as(f32, @intFromBool(app.cam_pressed_xp)) - @as(f32, @intFromBool(app.cam_pressed_xn))) * pspeed,
-        -(@as(f32, @intFromBool(app.cam_pressed_yp)) - @as(f32, @intFromBool(app.cam_pressed_yn))) * pspeed,
-        -(@as(f32, @intFromBool(app.cam_pressed_zp)) - @as(f32, @intFromBool(app.cam_pressed_zn))) * pspeed,
-    ).mul(app.mat_view);
+    const move_dir = vec3f32.v3(
+        @as(f32, @intFromBool(app.cam_pressed_xp)) - @as(f32, @intFromBool(app.cam_pressed_xn)),
+        @as(f32, @intFromBool(app.cam_pressed_yp)) - @as(f32, @intFromBool(app.cam_pressed_yn)),
+        @as(f32, @intFromBool(app.cam_pressed_zp)) - @as(f32, @intFromBool(app.cam_pressed_zn)),
+    );
+    app.mat_view = mat4f32.identity.translate(move_dir.mul(pspeed).neg()).mul(app.mat_view);
 
     // Keep going!
     try app.io.sleep(.fromMicroseconds(1_000_000 / 60), .awake);
