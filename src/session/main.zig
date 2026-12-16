@@ -179,7 +179,7 @@ fn app_init(app: *app_t, sa: *app_interface_t, init: std.process.Init) !void {
     };
 }
 
-pub fn add_cube(app: *app_t, a: vec3f32, b: vec3f32, color: vec3f32) !void {
+pub fn add_cube(app: *app_t, a: vec3f32, b: vec3f32, color: vec3f32, mat_model: mat4f32) !void {
     const c0 = color.mul(1.0);
     const c1 = color.mul(0.8);
     const c2 = color.mul(0.6);
@@ -238,7 +238,7 @@ pub fn add_cube(app: *app_t, a: vec3f32, b: vec3f32, color: vec3f32) !void {
     }
     try app.va_index.al.appendSlice(app.allocator, &indices);
     try app.va_meshes.al.append(app.allocator, .{
-        .mat_model = mat4f32.identity.translate(0.0, 0.0, 0.0),
+        .mat_model = mat_model,
         .offset = index_offs,
         .len = indices.len,
     });
@@ -250,6 +250,7 @@ fn app_post_init(app: *app_t) !void {
         .v3(-1.0, -1.0, -1.0),
         .v3(1.0, 1.0, 1.0),
         .v3(0.9, 0.9, 0.9),
+        mat4f32.identity.translate(0.0, 0.0, 0.0).rotate(3.141593 / 4.0, 0, 1, 0),
     );
 }
 
