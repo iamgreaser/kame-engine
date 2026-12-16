@@ -216,12 +216,15 @@ fn app_post_init(app: *app_t) !void {
     }
 
     // Here's a cylinder.
-    try app.add_cylinder(
-        vec3f32.y.mul(1.6),
-        0.5,
-        .v3(0.3, 0.6, 0.4),
-        mat4f32.identity.translate(.v3(6.5, 1.6 / 2.0, -12.0)),
-    );
+    {
+        const radius = 0.4;
+        try app.add_cylinder(
+            vec3f32.y.mul(1.6),
+            radius,
+            .v3(0.3, 0.6, 0.4),
+            mat4f32.identity.translate(.v3(6.0 + (0.5 / 2.0) + radius, 1.6 / 2.0, -12.0)),
+        );
+    }
 }
 
 fn app_deinit(app: *app_t) void {

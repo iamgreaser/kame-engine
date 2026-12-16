@@ -99,7 +99,7 @@ test add_box {
 
 pub fn add_cylinder(app: *app_t, extent: vec3f32, radius: f32, color: vec3f32, mat_model: mat4f32) !void {
     // TODO!
-    const sphere = vec3f32.splat(radius);
+    const sphere = vec3f32.splat(radius * 2.0);
     try app.add_box(
         extent.add(sphere.sub(extent.normalize().mul(sphere.dot(extent.normalize())))),
         color,
